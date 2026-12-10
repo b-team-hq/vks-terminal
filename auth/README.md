@@ -7,8 +7,9 @@ the toolbox images carry it ([../image](../image/README.md)).
 
 ## Commands
 
-- `token`, run by the page over exec: keeps the portal session token, one line on standard input,
-  in `$VKS_TOOLBOX_STATE/portal-token`. The token is never in an address or a command line.
+- `token`, run by the page over exec: keeps the portal session token, one line of at most 64 KiB on
+  standard input, in `$VKS_TOOLBOX_STATE/portal-token`. The token is never in an address or a
+  command line.
 - `setup`, run by the pod's start: unless it exists, writes the kubeconfig `kubectl config` would
   write (of the files in `$KUBECONFIG`, the first that exists, else the last; without it,
   `~/.kube/config`). Its contexts: `portal:<cluster>`, the current one, through `credential`; and
@@ -49,7 +50,8 @@ A version is released once: when the archive changes, raise `VERSION`.
 ## Status
 
 0.2.0, not yet tested on a live VCF. It differs from 0.1.0 in how `setup` chooses among several
-`$KUBECONFIG` files, and in the errors for answers that are not JSON.
+`$KUBECONFIG` files, in the errors for answers that are not JSON, and in refusing a token line over
+64 KiB, which 0.1.0 saved cut short.
 
 0.1.0 was tested with VCF 9.1.2 and VKS 3.8.1 in a vSphere Pod as the page runs it, with an
 organization administrator's portal session taken by `token`: in `portal:<cluster>`, `kubectl auth
