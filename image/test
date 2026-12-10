@@ -5,7 +5,7 @@
 # without its writable volumes, and must say that it failed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-repo=${1:-vks-toolbox}
+repo=${1:-vks-terminal}
 shift || true
 versions=${*:-$(cd "$here/clis" && ls -d [0-9]*)}
 
@@ -17,8 +17,8 @@ podman image exists "$goss" || podman pull -q "$goss" >/dev/null
 # /tmp, /run and /var/tmp podman would add) and the settings volume; its writable emptyDir volumes;
 # and for the tests, goss and the tests.
 pod=(--network none --read-only --read-only-tmpfs=false --user 1000:1000 --cap-drop all
-  --security-opt no-new-privileges -v "$here/tests/settings:/opt/vks-toolbox:ro,z")
-volumes=(--tmpfs /var/lib/vks-toolbox:mode=0777 --tmpfs /home/toolbox:mode=0777
+  --security-opt no-new-privileges -v "$here/tests/settings:/opt/vks-terminal:ro,z")
+volumes=(--tmpfs /var/lib/vks-terminal:mode=0777 --tmpfs /home/toolbox:mode=0777
   --tmpfs /tmp:mode=0777)
 tests=(--mount "type=image,source=$goss,destination=/goss" -v "$here/tests:/tests:ro,z")
 
@@ -27,14 +27,14 @@ main() {
   for k in $versions; do
     echo "== $repo:$k"
     start "$repo:$k" "${volumes[@]}" "${tests[@]}"
-    if [ "$line" != "vks-toolbox: ready" ] || ! check "$k"; then
+    if [ "$line" != "vks-terminal: ready" ] || ! check "$k"; then
       echo "-- $repo:$k is not ready, or fails its tests. Its log:"
       podman logs "$container" 2>&1
       failed=1
     fi
     stop
     start "$repo:$k"
-    if [ "$line" != "vks-toolbox: install failed" ]; then
+    if [ "$line" != "vks-terminal: install failed" ]; then
       echo "-- $repo:$k without its writable volumes: $line, not install failed"
       failed=1
     fi
@@ -47,7 +47,7 @@ main() {
 # ends its start (in $line).
 container='' line=''
 start() {
-  local ends='^vks-toolbox: (ready|install failed)$'
+  local ends='^vks-terminal: (ready|install failed)$'
   container=$(podman run -d "${pod[@]}" "${@:2}" "$1")
   line=$(grep -m1 -E "$ends" < <(podman logs -f "$container" 2>&1)) || line="(it ended without one)"
 }

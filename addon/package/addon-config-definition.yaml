@@ -31,9 +31,9 @@ spec:
               description: >-
                 The toolbox images, one tag per Kubernetes minor version (such as 1.36). VKS Terminal
                 starts a user's toolbox pod from the tag of the cluster's version.
-              default: #@ data.values.pull + "/vks-terminal/vks-toolbox"
+              default: #@ data.values.pull + "/vks-terminal/vks-terminal"
               #! A repository without a tag or digest: a lowercase registry host, an optional port, and
-              #! a path, such as registry.example.com/vks-terminal/vks-toolbox.
+              #! a path, such as registry.example.com/vks-terminal/vks-terminal.
               pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+$'
         rbac:
           type: object

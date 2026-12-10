@@ -9,11 +9,11 @@ import type { AddonSettings, ClusterAccess, VksCluster, VsphereNamespace } from 
 
 /** The label that marks toolbox pods (and their ConfigMaps), and its value. */
 const NAME_LABEL = 'app.kubernetes.io/name';
-const NAME = 'vks-toolbox';
+const NAME = 'vks-terminal';
 /** The label naming the cluster a toolbox is for. */
-const CLUSTER_LABEL = 'vks-toolbox/cluster';
+const CLUSTER_LABEL = 'vks-terminal/cluster';
 /** The annotation naming the user a toolbox belongs to. */
-const USER_ANNOTATION = 'vks-toolbox/user';
+const USER_ANNOTATION = 'vks-terminal/user';
 
 /** Selects every user's toolbox pods (see usersToolboxes). */
 export const TOOLBOX_SELECTOR = `${NAME_LABEL}=${NAME}`;
@@ -23,8 +23,8 @@ const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const REPOSITORY = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)+$/;
 
 /** What the image's start (toolbox-start) prints when the pod is ready, or cannot be. */
-export const READY_LINE = 'vks-toolbox: ready';
-export const FAILED_LINE = 'vks-toolbox: install failed';
+export const READY_LINE = 'vks-terminal: ready';
+export const FAILED_LINE = 'vks-terminal: install failed';
 
 async function sha256Prefix(text: string): Promise<string> {
   const digest = new Uint8Array(
@@ -107,7 +107,7 @@ export function toolboxImage(addon: AddonSettings, cluster: VksCluster): string 
 }
 
 /**
- * The pod's settings file, vks-toolbox.env, for the image's toolbox-start and vks-terminal-auth:
+ * The pod's settings file, vks-terminal.env, for the image's toolbox-start and vks-terminal-auth:
  * KEY='value' lines, the values restricted to safe characters.
  */
 function settingsFile(values: [string, string][]): string {
@@ -165,7 +165,7 @@ export function toolboxObjects(o: {
   };
   // The pod's settings and CAs only: everything else is in the image.
   const data: Record<string, string> = {
-    'vks-toolbox.env': env,
+    'vks-terminal.env': env,
     'cluster-ca.crt': o.access.ca,
   };
   if (o.settings.ca) {
@@ -175,7 +175,7 @@ export function toolboxObjects(o: {
   const writable = (n: string) => ({ name: n, emptyDir: {} });
   // A vSphere Pod's size is its limits; CPU and memory requests would become vSphere reservations.
   // The image's user (toolbox, 1000) without privileges, on a read-only root filesystem: the
-  // image's start needs only the settings (/opt/vks-toolbox) and three writable directories.
+  // image's start needs only the settings (/opt/vks-terminal) and three writable directories.
   const pod = {
     apiVersion: 'v1',
     kind: 'Pod',
@@ -203,8 +203,8 @@ export function toolboxObjects(o: {
             capabilities: { drop: ['ALL'] },
           },
           volumeMounts: [
-            { name: 'settings', mountPath: '/opt/vks-toolbox', readOnly: true },
-            { name: 'state', mountPath: '/var/lib/vks-toolbox' },
+            { name: 'settings', mountPath: '/opt/vks-terminal', readOnly: true },
+            { name: 'state', mountPath: '/var/lib/vks-terminal' },
             { name: 'home', mountPath: '/home/toolbox' },
             { name: 'tmp', mountPath: '/tmp' },
           ],

@@ -7,7 +7,7 @@
   "scope": ["tenant"],
   "permissions": [],
   "description": "A terminal with kubectl, helm and k9s for each of your VKS clusters",
-  "vendor": "vks-toolbox",
+  "vendor": "vks-terminal",
   "license": "Apache-2.0",
   "link": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf.html",
   "extensionPoints": [

@@ -19,8 +19,8 @@ type env struct {
 
 func defaultEnv() *env {
 	e := &env{
-		settingsFile: getenv("VKS_TOOLBOX_ENV", "/opt/vks-toolbox/vks-toolbox.env"),
-		state:        state(getenv("VKS_TOOLBOX_STATE", "/var/lib/vks-toolbox")),
+		settingsFile: getenv("VKS_TERMINAL_ENV", "/opt/vks-terminal/vks-terminal.env"),
+		state:        state(getenv("VKS_TERMINAL_STATE", "/var/lib/vks-terminal")),
 		kubeconfig:   kubeconfigPath(os.Getenv("KUBECONFIG")),
 		now:          time.Now,
 		vcfaClient:   &http.Client{Timeout: 30 * time.Second},

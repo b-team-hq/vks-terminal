@@ -18,7 +18,7 @@ From the cluster's AddonConfig (`<cluster>-vks-terminal`, optional), VKS makes:
 
 | Value | Default | Meaning |
 | --- | --- | --- |
-| `toolbox.imageRepository` | the registry the release was built for, `…/vks-terminal/vks-toolbox` | The toolbox images, one tag per Kubernetes minor version ([../image](../image/README.md)). |
+| `toolbox.imageRepository` | the registry the release was built for, `…/vks-terminal/vks-terminal` | The toolbox images, one tag per Kubernetes minor version ([../image](../image/README.md)). |
 | `rbac.bindings` | `[]` | `{group, clusterRole}` pairs: a VCF Automation group as the cluster sees it (`kubectl auth whoami` in a toolbox shows the user's groups), and a ClusterRole such as `view`, `edit`, `admin` or `cluster-admin`. |
 
 VCF Automation's `edit-<id>-<project>@<id>.net` group is cluster-admin in its VKS clusters
@@ -79,7 +79,7 @@ make release DOMAIN=example.com PULL=registry.example.com PUSH=127.0.0.1:5000
 
 - `DOMAIN` is a DNS domain of yours: the package is `vks-terminal.<DOMAIN>`.
 - `PULL` is the registry as the Supervisor and the clusters reach it. The toolbox images are
-  expected there as `vks-terminal/vks-toolbox:<Kubernetes minor>`.
+  expected there as `vks-terminal/vks-terminal:<Kubernetes minor>`.
 - `PUSH` is the registry to push to, if not `PULL` (plain HTTP works for `127.0.0.1`).
 
 The release renders this version into `dist/package` (`make render` stops there), pulls the

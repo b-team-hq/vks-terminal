@@ -4,12 +4,12 @@ Container images with the toolbox's CLIs, for the toolbox pods the VKS Terminal 
 ([../portal](../portal/README.md)) creates. Each image is built and checked once, so a pod starts
 with everything in place: nothing is downloaded or installed when it starts.
 
-There is **one image per Kubernetes minor version**, tagged with it: `vks-toolbox:1.34` to
-`vks-toolbox:1.37`. A cluster's toolbox uses the image for the Kubernetes version the cluster runs,
+There is **one image per Kubernetes minor version**, tagged with it: `vks-terminal:1.34` to
+`vks-terminal:1.37`. A cluster's toolbox uses the image for the Kubernetes version the cluster runs,
 and that image's `kubectl`, `antctl` and `calicoctl` are the versions for it. Nothing in the image
 asks the cluster or switches versions. The page takes the image repository from the cluster's
 vks-terminal add-on ([../addon](../addon/README.md)), such as
-`registry.example.com/vks-terminal/vks-toolbox`.
+`registry.example.com/vks-terminal/vks-terminal`.
 
 ## What is in an image
 
@@ -18,13 +18,13 @@ The layers, in the order they stack:
 | Layer | Contents | Same in every image |
 | --- | --- | --- |
 | Operating system | Chiselled Ubuntu 24.04 (below), about 48 MB | yes |
-| Toolbox files | `toolbox-start`, `toolbox-info`, the login shell's setup, and in `/usr/local/share/vks-toolbox` the CLI sets (`clis/`) and `auth.lock` the image was built from | yes |
+| Toolbox files | `toolbox-start`, `toolbox-info`, the login shell's setup, and in `/usr/local/share/vks-terminal` the CLI sets (`clis/`) and `auth.lock` the image was built from | yes |
 | Shared CLIs | helm, k9s, argocd, imgpkg, kctrl, yq; istioctl, velero, cilium, hubble, cmctl | yes |
 | vks-terminal-auth | `/usr/local/bin/vks-terminal-auth`, and its licences in `/usr/share/doc/vks-terminal-auth` (two layers) | yes |
 | CLIs for one Kubernetes version | kubectl, antctl, calicoctl | no |
 
 Each CLI comes with its bash completion, where it can write one, and a file with its version that
-`toolbox-info` reads (in `/usr/local/share/vks-toolbox/versions`). An image is about 1.4 GB
+`toolbox-info` reads (in `/usr/local/share/vks-terminal/versions`). An image is about 1.4 GB
 unpacked; all but about 200 MB of it is in the shared layers, so a registry or a node that has one
 image stores the others' shared part only once.
 
@@ -75,13 +75,13 @@ The image runs as user `toolbox` (1000) and works with a read-only root filesyst
 - the image whose tag is the cluster's Kubernetes minor version (from the cluster's
   `spec.topology.version`, such as `v1.36.6+vmware.2` for `1.36`). A cluster upgraded to a new minor
   version needs a new toolbox pod;
-- writable volumes (emptyDir) at `/var/lib/vks-toolbox`, `/home/toolbox` and `/tmp`;
-- its settings (`vks-toolbox.env`, `ca.crt`, `cluster-ca.crt`) at `/opt/vks-toolbox`, from the
+- writable volumes (emptyDir) at `/var/lib/vks-terminal`, `/home/toolbox` and `/tmp`;
+- its settings (`vks-terminal.env`, `ca.crt`, `cluster-ca.crt`) at `/opt/vks-terminal`, from the
   page's ConfigMap.
 
 `toolbox-start`, the container's command, checks the writable volumes and writes the CA bundle (the
 image's public CAs plus `ca.crt`). In a pod made by the page, it also writes the kubectl contexts
-(`vks-terminal-auth setup`). Then it prints `vks-toolbox: ready`, or `vks-toolbox: install failed`
+(`vks-terminal-auth setup`). Then it prints `vks-terminal: ready`, or `vks-terminal: install failed`
 when a volume is not writable; the page waits for one of them in the pod's log. It stays up as the
 pod's first process.
 
@@ -96,10 +96,10 @@ The image sets:
 
 | Variable | Value | For |
 | --- | --- | --- |
-| `VKS_TOOLBOX_KUBERNETES` | the image's Kubernetes version, such as `1.36` | `toolbox-info` |
-| `VKS_TOOLBOX_ENV` | `/opt/vks-toolbox/vks-toolbox.env` | the pod's settings, which `toolbox-start`, `toolbox-info` and vks-terminal-auth read |
+| `VKS_TERMINAL_KUBERNETES` | the image's Kubernetes version, such as `1.36` | `toolbox-info` |
+| `VKS_TERMINAL_ENV` | `/opt/vks-terminal/vks-terminal.env` | the pod's settings, which `toolbox-start`, `toolbox-info` and vks-terminal-auth read |
 | `KUBECONFIG` | `/home/toolbox/.kube/config` | the CLIs; `vks-terminal-auth setup` writes it |
-| `SSL_CERT_FILE` | `/var/lib/vks-toolbox/ca-certificates.crt` | every Go CLI; `toolbox-start` writes it |
+| `SSL_CERT_FILE` | `/var/lib/vks-terminal/ca-certificates.crt` | every Go CLI; `toolbox-start` writes it |
 | `DATASTORE_TYPE` | `kubernetes` | calicoctl, which reads Calico through the Kubernetes API |
 | `EDITOR`, `VISUAL` | `vi` (vim-tiny) | `kubectl edit` and the like |
 | `PAGER`, `LESS` | `less`, `-R` (colours shown) | the CLIs that page their output |
@@ -114,9 +114,9 @@ In a vSphere Pod (checked on VCF 9.1.2):
 ## Build
 
 ```bash
-./build                                    # every image: vks-toolbox:1.34 ... vks-toolbox:1.37
-./build vks-toolbox 1.36                   # one image
-./build registry.example.com/vks-terminal/vks-toolbox  # tagged for the repository the add-on names
+./build                                    # every image: vks-terminal:1.34 ... vks-terminal:1.37
+./build vks-terminal 1.36                   # one image
+./build registry.example.com/vks-terminal/vks-terminal  # tagged for the repository the add-on names
 ```
 
 `build` runs `podman build` for linux/amd64 once per set in `clis/`, with `KUBERNETES` and the
@@ -125,7 +125,7 @@ build arguments in `auth.lock`: `AUTH_IMAGE` (the vks-terminal-auth release imag
 local build of [../auth](../auth/README.md):
 
 ```bash
-AUTH_IMAGE=localhost/vks-terminal-auth:0.2.0 AUTH_VERSION=0.2.0 ./build vks-toolbox 1.36
+AUTH_IMAGE=localhost/vks-terminal-auth:0.2.0 AUTH_VERSION=0.2.0 ./build vks-terminal 1.36
 ```
 
 To publish, push each tag (`podman push`) to the repository that the clusters' vks-terminal add-on
@@ -145,22 +145,22 @@ The build checks everything it downloads:
 The Ubuntu packages are not pinned: Chisel takes each from Ubuntu's noble, noble-updates and
 noble-security pockets, so every rebuild picks up Ubuntu's security fixes.
 
-The `Containerfile` labels each image with its Kubernetes version (`vks-toolbox.kubernetes`), the
-add-on repository its CLI versions follow (`vks-toolbox.catalog`) and the vks-terminal-auth version
-(`vks-toolbox.auth`).
+The `Containerfile` labels each image with its Kubernetes version (`vks-terminal.kubernetes`), the
+add-on repository its CLI versions follow (`vks-terminal.catalog`) and the vks-terminal-auth version
+(`vks-terminal.auth`).
 
 ## Test
 
 ```bash
-./test                                     # every image, as build tags them: vks-toolbox:1.34 ...
-./test vks-toolbox 1.36                    # one image
+./test                                     # every image, as build tags them: vks-terminal:1.34 ...
+./test vks-terminal 1.36                    # one image
 ```
 
 `test` starts each image as the VKS Terminal page starts it (user 1000 without privileges, a
-read-only root filesystem, writable `/var/lib/vks-toolbox`, `/home/toolbox` and `/tmp` only, no
+read-only root filesystem, writable `/var/lib/vks-terminal`, `/home/toolbox` and `/tmp` only, no
 network),
 with the settings in `tests/settings` (neutral values and two test CAs). It waits for
-`vks-toolbox: ready`, then [goss](https://github.com/goss-org/goss) checks the running toolbox from
+`vks-terminal: ready`, then [goss](https://github.com/goss-org/goss) checks the running toolbox from
 inside, mounted from the image goss's release publishes (pinned by digest in `test`):
 
 - `tests/start.yaml`: what `toolbox-start` leaves: the CA bundle, kubectl's context, the
@@ -171,7 +171,7 @@ inside, mounted from the image goss's release publishes (pinned by digest in `te
 - `tests/scanners.yaml`: the dpkg records scanners read.
 
 Then it starts each image once more without its writable volumes, where it must print
-`vks-toolbox: install failed`.
+`vks-terminal: install failed`.
 
 ## Updating the CLIs
 
@@ -194,7 +194,7 @@ so set it by hand to that line's newest patch release. Review the diff of the `a
 `aqua-checksums.json` files and build again.
 
 - **A new catalog** can move a version line. Its name and date are in three places: the header of
-  `clis/all/aqua.yaml`, "Which CLI versions" above, and the `vks-toolbox.catalog` label in the
+  `clis/all/aqua.yaml`, "Which CLI versions" above, and the `vks-terminal.catalog` label in the
   `Containerfile`.
 - **A new Kubernetes minor version** is a new set: copy the newest set to `clis/1.38`, set its
   versions, and write its checksums. `build` builds an image for every set.
@@ -222,4 +222,4 @@ vulnerabilities that Ubuntu has patched.
 | [`clis/`](clis/) | The CLI sets, each an `aqua.yaml` and its `aqua-checksums.json`: `all/` for every image, `1.34/` to `1.37/` for one Kubernetes version. `aqua-registry.yaml` defines antctl and kctrl, and `aqua-policy.yaml` lets aqua use it |
 | [`os/slices/`](os/slices/) | The Chisel slices for dtach and bash-completion |
 | [`os/dpkg-status`](os/dpkg-status) | Writes the dpkg records that scanners read |
-| [`overlay/`](overlay/) | Files the image carries as they are: `toolbox-start` (`usr/local/sbin`), `toolbox-info` (`usr/local/bin`) and the login shell's setup (`etc/profile`, `etc/profile.d/vks-toolbox.sh`) |
+| [`overlay/`](overlay/) | Files the image carries as they are: `toolbox-start` (`usr/local/sbin`), `toolbox-info` (`usr/local/bin`) and the login shell's setup (`etc/profile`, `etc/profile.d/vks-terminal.sh`) |

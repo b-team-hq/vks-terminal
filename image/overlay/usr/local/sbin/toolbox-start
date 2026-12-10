@@ -1,21 +1,21 @@
 #!/bin/bash
 # toolbox-start: the toolbox container's command (PID 1). Everything is in the image already, so it
-# only prepares what the pod needs, prints "vks-toolbox: ready", which the VKS Terminal page waits
+# only prepares what the pod needs, prints "vks-terminal: ready", which the VKS Terminal page waits
 # for, and stays up for kubectl exec. The root filesystem may be read-only: the pod mounts writable
-# volumes at /var/lib/vks-toolbox, /home/toolbox and /tmp.
+# volumes at /var/lib/vks-terminal, /home/toolbox and /tmp.
 set -u
-state=/var/lib/vks-toolbox
-settings=${VKS_TOOLBOX_ENV:-/opt/vks-toolbox/vks-toolbox.env}
+state=/var/lib/vks-terminal
+settings=${VKS_TERMINAL_ENV:-/opt/vks-terminal/vks-terminal.env}
 
 main() {
   if ! check_volumes; then
-    echo "vks-toolbox: $state, $HOME and /tmp must be writable (the pod mounts emptyDir volumes there)" >&2
-    echo "vks-toolbox: install failed"
+    echo "vks-terminal: $state, $HOME and /tmp must be writable (the pod mounts emptyDir volumes there)" >&2
+    echo "vks-terminal: install failed"
     stay
   fi
   write_ca_bundle
   set_up_kubectl
-  echo "vks-toolbox: ready"
+  echo "vks-terminal: ready"
   stay
 }
 
@@ -40,7 +40,7 @@ write_ca_bundle() {
 # user. vks-terminal-auth reads the settings and says what is wrong with them.
 set_up_kubectl() {
   [ -r "$settings" ] || return 0
-  /usr/local/bin/vks-terminal-auth setup || echo "vks-toolbox: note: vks-terminal-auth setup failed" >&2
+  /usr/local/bin/vks-terminal-auth setup || echo "vks-terminal: note: vks-terminal-auth setup failed" >&2
 }
 
 # Stays up as PID 1. Bash, unlike sleep, reaps the processes handed to PID 1, such as the dtach shells

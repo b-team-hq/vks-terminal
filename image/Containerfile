@@ -49,15 +49,15 @@ RUN /build/dpkg-status /rootfs
 # directories.
 RUN echo 'toolbox:x:1000:1000:VKS toolbox:/home/toolbox:/bin/bash' >> /rootfs/etc/passwd \
  && echo 'toolbox:x:1000:' >> /rootfs/etc/group \
- && install -d -o 1000 -g 1000 -m 0750 /rootfs/home/toolbox /rootfs/var/lib/vks-toolbox \
- && install -d -m 0755 /rootfs/opt/vks-toolbox
+ && install -d -o 1000 -g 1000 -m 0750 /rootfs/home/toolbox /rootfs/var/lib/vks-terminal \
+ && install -d -m 0755 /rootfs/opt/vks-terminal
 
 # The toolbox's own files (/out): overlay/ at the same paths, with the CLI sets and auth.lock kept
 # alongside for reference.
 FROM ${UBUNTU} AS overlay
 COPY overlay/ /out/
-COPY clis/ /out/usr/local/share/vks-toolbox/clis/
-COPY auth.lock /out/usr/local/share/vks-toolbox/
+COPY clis/ /out/usr/local/share/vks-terminal/clis/
+COPY auth.lock /out/usr/local/share/vks-terminal/
 # Modes set here, whatever the checkout has: files 0644, directories and the two commands 0755.
 RUN chmod -R u=rw,go=r,a+X /out \
  && chmod 0755 /out/usr/local/sbin/toolbox-start /out/usr/local/bin/toolbox-info
@@ -65,9 +65,9 @@ RUN chmod -R u=rw,go=r,a+X /out \
 RUN ln -s /usr/bin/vim.tiny /out/usr/local/bin/vi && ln -s /usr/bin/vim.tiny /out/usr/local/bin/vim
 # vks-terminal-auth's version, which toolbox-info lists with the CLIs' (below).
 ARG AUTH_VERSION
-RUN mkdir -p /out/usr/local/share/vks-toolbox/versions \
+RUN mkdir -p /out/usr/local/share/vks-terminal/versions \
  && echo "${AUTH_VERSION:?build argument AUTH_VERSION is required}" \
-      > /out/usr/local/share/vks-toolbox/versions/vks-terminal-auth
+      > /out/usr/local/share/vks-terminal/versions/vks-terminal-auth
 
 # The CLIs, installed by aqua (https://aquaproj.github.io). Each set in clis/ (all, and one per
 # Kubernetes version) names exact versions; aqua checks each download against the set's
@@ -95,9 +95,9 @@ RUN for f in /out/*/usr/local/bin/*; do \
       { HOME=/tmp "$f" completion bash || HOME=/tmp "$f" shell-completion bash; } > /tmp/completion 2>/dev/null; \
       if grep -q 'complete -' /tmp/completion; then mv /tmp/completion "$dir/${f##*/}"; fi; \
     done
-# Each CLI's version, which toolbox-info lists: /out/SET/usr/local/share/vks-toolbox/versions/CLI.
+# Each CLI's version, which toolbox-info lists: /out/SET/usr/local/share/vks-terminal/versions/CLI.
 RUN for f in /out/*/usr/local/bin/*; do \
-      set=${f#/out/}; set=${set%%/*}; dir=/out/$set/usr/local/share/vks-toolbox/versions; mkdir -p "$dir"; \
+      set=${f#/out/}; set=${set%%/*}; dir=/out/$set/usr/local/share/vks-terminal/versions; mkdir -p "$dir"; \
       v=$(aqua -c "/build/clis/$set/aqua.yaml" which --version "${f##*/}") || exit 1; \
       echo "${v#v}" > "$dir/${f##*/}"; \
     done
@@ -106,8 +106,8 @@ RUN for f in /out/*/usr/local/bin/*; do \
 FROM ${AUTH_IMAGE} AS auth
 
 # The image. It runs as user toolbox (1000) and works with a read-only root filesystem: the pod mounts
-# writable volumes at /var/lib/vks-toolbox, /home/toolbox and /tmp, and its settings at
-# /opt/vks-toolbox.
+# writable volumes at /var/lib/vks-terminal, /home/toolbox and /tmp, and its settings at
+# /opt/vks-terminal.
 FROM scratch
 COPY --from=os /rootfs/ /
 COPY --from=overlay /out/ /
@@ -118,23 +118,23 @@ COPY --from=auth /licenses/ /usr/share/doc/vks-terminal-auth/
 ARG KUBERNETES
 COPY --from=clis /out/${KUBERNETES}/usr/ /usr/
 ARG AUTH_VERSION
-# vks-toolbox.catalog: the VKS add-on repository the CLI versions follow (see clis/all/aqua.yaml).
+# vks-terminal.catalog: the VKS add-on repository the CLI versions follow (see clis/all/aqua.yaml).
 LABEL org.opencontainers.image.title="VKS toolbox for Kubernetes ${KUBERNETES}" \
       org.opencontainers.image.description="kubectl, helm, k9s and VKS add-on CLIs for Kubernetes ${KUBERNETES} clusters, on chiselled Ubuntu 24.04" \
       org.opencontainers.image.version="${KUBERNETES}" \
-      vks-toolbox.kubernetes="${KUBERNETES}" \
-      vks-toolbox.catalog="vks-addons 3.7.0-20260723" \
-      vks-toolbox.auth="${AUTH_VERSION}"
+      vks-terminal.kubernetes="${KUBERNETES}" \
+      vks-terminal.catalog="vks-addons 3.7.0-20260723" \
+      vks-terminal.auth="${AUTH_VERSION}"
 # DATASTORE_TYPE: calicoctl reads Calico's state through the Kubernetes API, as in VKS clusters.
 # EDITOR, PAGER: for kubectl edit and the like; vi is vim-tiny, and less shows colours with -R.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
     HOME=/home/toolbox \
     LANG=C.UTF-8 \
-    VKS_TOOLBOX_KUBERNETES=${KUBERNETES} \
-    VKS_TOOLBOX_ENV=/opt/vks-toolbox/vks-toolbox.env \
+    VKS_TERMINAL_KUBERNETES=${KUBERNETES} \
+    VKS_TERMINAL_ENV=/opt/vks-terminal/vks-terminal.env \
     KUBECONFIG=/home/toolbox/.kube/config \
     DATASTORE_TYPE=kubernetes \
-    SSL_CERT_FILE=/var/lib/vks-toolbox/ca-certificates.crt \
+    SSL_CERT_FILE=/var/lib/vks-terminal/ca-certificates.crt \
     EDITOR=vi \
     VISUAL=vi \
     PAGER=less \

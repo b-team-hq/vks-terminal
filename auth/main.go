@@ -26,8 +26,8 @@ Commands (in a toolbox pod made by VKS Terminal):
   status      how long the portal session and the cluster credential are valid
   version     print the version
 
-Settings: $VKS_TOOLBOX_ENV (default /opt/vks-toolbox/vks-toolbox.env), with the cluster's CA as
-cluster-ca.crt next to it. State: $VKS_TOOLBOX_STATE (default /var/lib/vks-toolbox).
+Settings: $VKS_TERMINAL_ENV (default /opt/vks-terminal/vks-terminal.env), with the cluster's CA as
+cluster-ca.crt next to it. State: $VKS_TERMINAL_STATE (default /var/lib/vks-terminal).
 `
 
 func main() {

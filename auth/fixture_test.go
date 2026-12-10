@@ -27,13 +27,13 @@ type fixture struct {
 func newFixture(t *testing.T, settingsText string) *fixture {
 	f := &fixture{t: t, dir: t.TempDir()}
 	f.e = &env{
-		settingsFile: f.path("opt/vks-toolbox.env"),
+		settingsFile: f.path("opt/vks-terminal.env"),
 		state:        state(f.path("state")),
 		kubeconfig:   f.path("home/.kube/config"),
 		self:         "/usr/local/bin/vks-terminal-auth",
 		now:          func() time.Time { return testNow },
 	}
-	f.write("opt/vks-toolbox.env", settingsText)
+	f.write("opt/vks-terminal.env", settingsText)
 	return f
 }
 
