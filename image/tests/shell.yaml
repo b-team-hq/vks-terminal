@@ -1,0 +1,39 @@
+# What a user's shell needs and shows.
+file:
+  # The VKS Terminal page runs the shell under dtach; its command also uses ps, setsid and stty.
+  /usr/bin/dtach:
+    exists: true
+  /usr/bin/ps:
+    exists: true
+  /usr/bin/setsid:
+    exists: true
+  /usr/bin/stty:
+    exists: true
+
+command:
+  A login shell first shows the cluster and its Kubernetes version:
+    exec: bash -lic exit
+    exit-status: 0
+    stdout:
+      - "VKS toolbox for my-cluster (vSphere Namespace my-namespace), Kubernetes {{.Env.KUBERNETES}}"
+      - "kubectl, helm and k9s work on my-cluster as you. Tools and details: toolbox-info"
+  toolbox-info shows every CLI's version:
+    exec: toolbox-info
+    exit-status: 0
+    stdout:
+      - "VKS toolbox for cluster my-cluster in vSphere Namespace my-namespace"
+      - "For Kubernetes {{.Env.KUBERNETES}}: kubectl {{.Env.KUBERNETES}}."
+      - "!/ \\?(,| |$)/"
+  Bash completes the CLIs:
+    exec: bash -lic '__load_completion kubectl && complete -p kubectl'
+    exit-status: 0
+    stdout:
+      - __start_kubectl
+  A login shell has clear:
+    exec: bash -lic 'type -t clear'
+    exit-status: 0
+    stdout:
+      - function
+  The editor and the pager are there:
+    exec: command -v "$EDITOR" && command -v "$PAGER"
+    exit-status: 0
