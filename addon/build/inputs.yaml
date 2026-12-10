@@ -1,0 +1,21 @@
+#@ load("@ytt:regexp", "regexp")
+#@data/values-schema
+---
+#! What a release is built for. The Makefile passes them: the version from ../VERSION, the rest from
+#! DOMAIN, PULL and PUSH.
+
+#@schema/desc "The release's version"
+#@schema/validation ("X.Y.Z", lambda v: regexp.match("^[0-9]+[.][0-9]+[.][0-9]+$", v))
+version: ""
+
+#@schema/desc "A DNS domain of yours: the package is vks-terminal.<domain>"
+#@schema/validation min_len=1
+domain: ""
+
+#@schema/desc "The registry as the Supervisor and the clusters reach it, such as registry.example.com"
+#@schema/validation min_len=1
+pull: ""
+
+#@schema/desc "The registry the catalog is pushed to, such as 127.0.0.1:5000; the Makefile defaults it to pull"
+#@schema/validation min_len=1
+push: ""

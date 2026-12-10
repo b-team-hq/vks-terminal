@@ -1,0 +1,14 @@
+#@data/values-schema
+---
+#! Values of the vks-terminal add-on that reach the cluster (the AddonConfig's spec.values; the add-on
+#! config definition, ../package/addon-config-definition.yaml, holds the same schema with its
+#! defaults).
+toolbox:
+  #! The toolbox images, one tag per Kubernetes minor version (read by the VKS Terminal page, in the
+  #! vSphere Namespace; unused in the cluster).
+  imageRepository: ""
+rbac:
+  #! VCF Automation groups, as the cluster sees them (kubectl auth whoami), bound to cluster roles.
+  bindings:
+  - group: ""
+    clusterRole: ""

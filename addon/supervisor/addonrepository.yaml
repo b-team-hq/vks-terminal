@@ -1,0 +1,43 @@
+#@ load("@ytt:data", "data")
+#@ load("@ytt:json", "json")
+#@ load("release.star", "ref")
+#! What a Supervisor administrator applies once, to offer the add-on to every vSphere Namespace: an
+#! AddonRepository for the catalog's stable tag and the AddonRepositoryInstall that points at it, in
+#! vmware-system-vks-public. A release moves the tag; VKS fetches the tag again on its own and offers
+#! the new version within about ten minutes. Nothing here may change once applied (VKS refuses any
+#! update to an AddonRepository in use), so nothing in it names a version or a digest.
+#@ name = "vks-terminal-stable"
+#! The versions are left out on purpose: VKS offers whatever the catalog holds and does not check it
+#! against this annotation, and an annotation written now could never be corrected as the catalog
+#! grows. VKS refuses an AddonRepository without it.
+#@ offerings = {"repositoryVersion": "1.0.0", "packages": {ref(): {"versions": []}}}
+---
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonRepository
+metadata:
+  name: #@ name
+  namespace: vmware-system-vks-public
+  labels:
+    app.kubernetes.io/name: vks-terminal
+  annotations:
+    addons.kubernetes.vmware.com/package-offerings: #@ json.encode(offerings)
+spec:
+  #! The Carvel PackageRepository behind it; different catalogs must not share one.
+  targetRepositoryName: #@ name
+  #! A label on the registration, not on the catalog behind it, which changes while this stays.
+  version: "1.0.0"
+  fetch:
+    imgpkgBundle:
+      imageURL: #@ data.values.pull + "/vks-terminal/vks-terminal-repo:stable"
+---
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonRepositoryInstall
+metadata:
+  name: #@ name
+  namespace: vmware-system-vks-public
+  labels:
+    app.kubernetes.io/name: vks-terminal
+spec:
+  addonRepositoryRef:
+    name: #@ name
+    namespace: vmware-system-vks-public
