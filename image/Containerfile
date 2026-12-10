@@ -1,0 +1,144 @@
+# VKS toolbox image for one Kubernetes minor version (build argument KUBERNETES, such as 1.35): the
+# toolbox's CLIs on a chiselled Ubuntu 24.04, close to a scratch image. Build it with ./build, which
+# makes one image per Kubernetes version in clis/, with the build arguments in auth.lock.
+#
+# The stages, in the order their layers stack in the image:
+#   os       chiselled Ubuntu 24.04 (os/)
+#   overlay  the toolbox's own files (overlay/)
+#   clis     the CLIs every image carries, and the ones for one Kubernetes version (clis/)
+#   auth     vks-terminal-auth, from its release image (auth.lock)
+# The last stage, FROM scratch, stacks them. Every layer but the last (this Kubernetes version's CLIs)
+# is the same in every image, so a registry or a node stores it once.
+
+# The build stages' base: Ubuntu 24.04, an image index pinned by its digest.
+ARG UBUNTU=docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+# The vks-terminal-auth release: an image reference with its digest.
+ARG AUTH_IMAGE
+
+# The operating system: a root filesystem (/rootfs) cut from Ubuntu 24.04 packages with Canonical's
+# Chisel, holding only the files of the slices listed below; no apt, no dpkg. Chisel reads the noble,
+# noble-updates and noble-security pockets, so every rebuild takes Ubuntu's security fixes.
+FROM ${UBUNTU} AS os
+# Chisel, and the chisel-releases commit whose slice definitions it cuts, pinned by their digests.
+ARG CHISEL_VERSION=v1.5.1
+ARG CHISEL_SHA384=89612f46de83e850aae11fca26a32a22cc2964891f2cc538211b906787d2b83e4496fa203a5074e06a9932f1fbe84a73
+ARG RELEASES_COMMIT=c4cf1e9df3801c8df1e5714f386a599e0e50cb20
+ARG RELEASES_SHA256=a6216d7ded9245ddd65e1dff11e6bf98e40144dc6ced2265ad7ca2a62b77afce
+# What this stage runs on: CA certificates for Chisel's downloads, jq and zstd for dpkg-status.
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates jq zstd
+ADD --checksum=sha384:${CHISEL_SHA384} \
+    https://github.com/canonical/chisel/releases/download/${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_amd64.tar.gz \
+    /build/chisel.tgz
+RUN tar -xzf /build/chisel.tgz -C /usr/local/bin chisel
+ADD --checksum=sha256:${RELEASES_SHA256} \
+    https://github.com/canonical/chisel-releases/archive/${RELEASES_COMMIT}.tar.gz /build/releases.tgz
+RUN mkdir /build/releases && tar -xzf /build/releases.tgz -C /build/releases --strip-components=1
+# Our own slice definitions, for the packages chisel-releases does not define (dtach, bash-completion).
+COPY os/slices/ /build/releases/slices/
+RUN mkdir /rootfs && chisel cut --release /build/releases --root /rootfs \
+      base-files_base base-files_release-info base-files_chisel base-passwd_data \
+      libc6_libs libc-bin_locale ca-certificates_data \
+      bash_bins bash_config dash_bins coreutils_bins grep_bins sed_bins gawk_bins findutils_bins \
+      diffutils_bins tar_bins gzip_bins procps_bins util-linux_process \
+      jq_bins less_bins vim-tiny_bins vim-tiny_config ncurses-base_terminfo \
+      dtach_bins bash-completion_scripts
+# One dpkg record per package in /var/lib/dpkg/status.d, so that vulnerability scanners see them.
+COPY --chmod=0755 os/dpkg-status /build/dpkg-status
+RUN /build/dpkg-status /rootfs
+# The user the toolbox runs as (toolbox, 1000), its home, and the toolbox's state and settings
+# directories.
+RUN echo 'toolbox:x:1000:1000:VKS toolbox:/home/toolbox:/bin/bash' >> /rootfs/etc/passwd \
+ && echo 'toolbox:x:1000:' >> /rootfs/etc/group \
+ && install -d -o 1000 -g 1000 -m 0750 /rootfs/home/toolbox /rootfs/var/lib/vks-toolbox \
+ && install -d -m 0755 /rootfs/opt/vks-toolbox
+
+# The toolbox's own files (/out): overlay/ at the same paths, with the CLI sets and auth.lock kept
+# alongside for reference.
+FROM ${UBUNTU} AS overlay
+COPY overlay/ /out/
+COPY clis/ /out/usr/local/share/vks-toolbox/clis/
+COPY auth.lock /out/usr/local/share/vks-toolbox/
+# Modes set here, whatever the checkout has: files 0644, directories and the two commands 0755.
+RUN chmod -R u=rw,go=r,a+X /out \
+ && chmod 0755 /out/usr/local/sbin/toolbox-start /out/usr/local/bin/toolbox-info
+# vi and vim are vim.tiny.
+RUN ln -s /usr/bin/vim.tiny /out/usr/local/bin/vi && ln -s /usr/bin/vim.tiny /out/usr/local/bin/vim
+# vks-terminal-auth's version, which toolbox-info lists with the CLIs' (below).
+ARG AUTH_VERSION
+RUN mkdir -p /out/usr/local/share/vks-toolbox/versions \
+ && echo "${AUTH_VERSION:?build argument AUTH_VERSION is required}" \
+      > /out/usr/local/share/vks-toolbox/versions/vks-terminal-auth
+
+# The CLIs, installed by aqua (https://aquaproj.github.io). Each set in clis/ (all, and one per
+# Kubernetes version) names exact versions; aqua checks each download against the set's
+# aqua-checksums.json and, where a project signs its releases, the signature. This stage lays out
+# every set under /out/SET, so it is the same for every image; an image takes all and its own.
+FROM ${UBUNTU} AS clis
+ARG AQUA_VERSION=v2.66.1
+ARG AQUA_SHA256=1cd648c1835dcdfc60d935a169993f55551cfb948a0f5a442af5b51f2a28a8d1
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates
+ADD --checksum=sha256:${AQUA_SHA256} \
+    https://github.com/aquaproj/aqua/releases/download/${AQUA_VERSION}/aqua_linux_amd64.tar.gz /build/aqua.tgz
+RUN tar -xzf /build/aqua.tgz -C /usr/local/bin aqua
+# clis/aqua-policy.yaml lets aqua install the packages of clis/aqua-registry.yaml (antctl, kctrl).
+COPY clis/ /build/clis/
+ENV AQUA_POLICY_CONFIG=/build/clis/aqua-policy.yaml NO_COLOR=1
+# Each set's CLIs: /out/SET/usr/local/bin/CLI.
+RUN for set in /build/clis/*/; do \
+      aqua -c "${set}aqua.yaml" cp -o "/out/$(basename "$set")/usr/local/bin" || exit 1; \
+    done
+# aqua cp also copies the tools it checked the signatures with; they are not part of the image.
+RUN rm -f /out/*/usr/local/bin/cosign /out/*/usr/local/bin/slsa-verifier
+# Each CLI's bash completion, where it has one: /out/SET/usr/share/bash-completion/completions/CLI.
+RUN for f in /out/*/usr/local/bin/*; do \
+      dir=${f%/usr/local/bin/*}/usr/share/bash-completion/completions; mkdir -p "$dir"; \
+      { HOME=/tmp "$f" completion bash || HOME=/tmp "$f" shell-completion bash; } > /tmp/completion 2>/dev/null; \
+      if grep -q 'complete -' /tmp/completion; then mv /tmp/completion "$dir/${f##*/}"; fi; \
+    done
+# Each CLI's version, which toolbox-info lists: /out/SET/usr/local/share/vks-toolbox/versions/CLI.
+RUN for f in /out/*/usr/local/bin/*; do \
+      set=${f#/out/}; set=${set%%/*}; dir=/out/$set/usr/local/share/vks-toolbox/versions; mkdir -p "$dir"; \
+      v=$(aqua -c "/build/clis/$set/aqua.yaml" which --version "${f##*/}") || exit 1; \
+      echo "${v#v}" > "$dir/${f##*/}"; \
+    done
+
+# vks-terminal-auth, the pod's credential helper, and its licences, from its release image.
+FROM ${AUTH_IMAGE} AS auth
+
+# The image. It runs as user toolbox (1000) and works with a read-only root filesystem: the pod mounts
+# writable volumes at /var/lib/vks-toolbox, /home/toolbox and /tmp, and its settings at
+# /opt/vks-toolbox.
+FROM scratch
+COPY --from=os /rootfs/ /
+COPY --from=overlay /out/ /
+COPY --from=clis /out/all/ /
+COPY --from=auth /vks-terminal-auth /usr/local/bin/vks-terminal-auth
+COPY --from=auth /licenses/ /usr/share/doc/vks-terminal-auth/
+# KUBERNETES names a set in clis/; the copy fails if it is empty or names none.
+ARG KUBERNETES
+COPY --from=clis /out/${KUBERNETES}/usr/ /usr/
+ARG AUTH_VERSION
+# vks-toolbox.catalog: the VKS add-on repository the CLI versions follow (see clis/all/aqua.yaml).
+LABEL org.opencontainers.image.title="VKS toolbox for Kubernetes ${KUBERNETES}" \
+      org.opencontainers.image.description="kubectl, helm, k9s and VKS add-on CLIs for Kubernetes ${KUBERNETES} clusters, on chiselled Ubuntu 24.04" \
+      org.opencontainers.image.version="${KUBERNETES}" \
+      vks-toolbox.kubernetes="${KUBERNETES}" \
+      vks-toolbox.catalog="vks-addons 3.7.0-20260723" \
+      vks-toolbox.auth="${AUTH_VERSION}"
+# DATASTORE_TYPE: calicoctl reads Calico's state through the Kubernetes API, as in VKS clusters.
+# EDITOR, PAGER: for kubectl edit and the like; vi is vim-tiny, and less shows colours with -R.
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
+    HOME=/home/toolbox \
+    LANG=C.UTF-8 \
+    VKS_TOOLBOX_KUBERNETES=${KUBERNETES} \
+    VKS_TOOLBOX_ENV=/opt/vks-toolbox/vks-toolbox.env \
+    KUBECONFIG=/home/toolbox/.kube/config \
+    DATASTORE_TYPE=kubernetes \
+    SSL_CERT_FILE=/var/lib/vks-toolbox/ca-certificates.crt \
+    EDITOR=vi \
+    VISUAL=vi \
+    PAGER=less \
+    LESS=-R
+USER 1000:1000
+WORKDIR /home/toolbox
+CMD ["/usr/local/sbin/toolbox-start"]

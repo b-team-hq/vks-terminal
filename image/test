@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# test [REPOSITORY [KUBERNETES...]]: tests the VKS toolbox images that ./build made, with the same
+# defaults. Each image starts as a VKS Terminal pod starts it, with the settings in tests/settings;
+# once it says it is ready, goss checks it from inside (tests/goss.yaml). It then starts once more
+# without its writable volumes, and must say that it failed.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=${1:-vks-toolbox}
+shift || true
+versions=${*:-$(cd "$here/clis" && ls -d [0-9]*)}
+
+# goss, from the image its release publishes, by digest.
+goss=ghcr.io/goss-org/goss:v0.4.10@sha256:8d3924f722a04a660e9e6c2403be0399d737c0187fc065714d26b992286c3f0a
+podman image exists "$goss" || podman pull -q "$goss" >/dev/null
+
+# The page's pod: user 1000 without privileges, a read-only root filesystem (without the writable
+# /tmp, /run and /var/tmp podman would add) and the settings volume; its writable emptyDir volumes;
+# and for the tests, goss and the tests.
+pod=(--network none --read-only --read-only-tmpfs=false --user 1000:1000 --cap-drop all
+  --security-opt no-new-privileges -v "$here/tests/settings:/opt/vks-toolbox:ro,z")
+volumes=(--tmpfs /var/lib/vks-toolbox:mode=0777 --tmpfs /home/toolbox:mode=0777
+  --tmpfs /tmp:mode=0777)
+tests=(--mount "type=image,source=$goss,destination=/goss" -v "$here/tests:/tests:ro,z")
+
+main() {
+  local k failed=0
+  for k in $versions; do
+    echo "== $repo:$k"
+    start "$repo:$k" "${volumes[@]}" "${tests[@]}"
+    if [ "$line" != "vks-toolbox: ready" ] || ! check "$k"; then
+      echo "-- $repo:$k is not ready, or fails its tests. Its log:"
+      podman logs "$container" 2>&1
+      failed=1
+    fi
+    stop
+    start "$repo:$k"
+    if [ "$line" != "vks-toolbox: install failed" ]; then
+      echo "-- $repo:$k without its writable volumes: $line, not install failed"
+      failed=1
+    fi
+    stop
+  done
+  return "$failed"
+}
+
+# start IMAGE [OPTION...]: starts a toolbox container and waits, as the page does, for the line that
+# ends its start (in $line).
+container='' line=''
+start() {
+  local ends='^vks-toolbox: (ready|install failed)$'
+  container=$(podman run -d "${pod[@]}" "${@:2}" "$1")
+  line=$(grep -m1 -E "$ends" < <(podman logs -f "$container" 2>&1)) || line="(it ended without one)"
+}
+
+# check KUBERNETES: runs the goss tests in the container, for its tag's Kubernetes version.
+check() {
+  podman exec -e "KUBERNETES=$1" "$container" \
+    /goss/usr/bin/goss -g /tests/goss.yaml validate --no-color
+}
+
+stop() { podman rm -f -t 0 "$container" >/dev/null; container=''; }
+trap '[ -z "$container" ] || stop' EXIT
+
+main
