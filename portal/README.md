@@ -125,9 +125,9 @@ plugin setting: it comes from each cluster's add-on.
   `jan-k`), or the pod name would pass 63 characters, it is shortened to fit and ends in 8 hex
   digits of the name's SHA-256, so two users never share a pod. Clusters whose names pass 46
   characters get no toolbox. The page lists and opens only the user's own pods (annotation
-  `vks-toolbox/user`). The pod runs as the image's user (1000), without privileges or
+  `vks-terminal/user`). The pod runs as the image's user (1000), without privileges or
   capabilities, on a read-only root filesystem, with three emptyDir volumes
-  (`/var/lib/vks-toolbox`, `/home/toolbox`, `/tmp`). It waits for `vks-toolbox: ready` in the
+  (`/var/lib/vks-terminal`, `/home/toolbox`, `/tmp`). It waits for `vks-terminal: ready` in the
   pod's log. A pod that has ended (Failed, for example evicted for lack of memory, or Succeeded)
   never runs again, so opening the terminal replaces it. It mounts no administrator kubeconfig
   (0.3.8 and later): the page reads only the cluster's API server address and CA from the

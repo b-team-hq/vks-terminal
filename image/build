@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # build [REPOSITORY [KUBERNETES...]]: builds the VKS toolbox images for linux/amd64 with podman,
 # one per Kubernetes minor version, tagged with it: REPOSITORY:1.34, REPOSITORY:1.35 and so on. The
-# default repository is vks-toolbox; the default versions are every set in clis/. The
+# default repository is vks-terminal; the default versions are every set in clis/. The
 # vks-terminal-auth release comes from auth.lock; AUTH_IMAGE and AUTH_VERSION in the environment
 # name another, such as vks-terminal-auth:<version> from ../auth/build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-repo=${1:-vks-toolbox}
+repo=${1:-vks-terminal}
 shift || true
 versions=${*:-$(cd "$here/clis" && ls -d [0-9]*)}
 grep -q '^AUTH_IMAGE=.*@sha256:' "$here/auth.lock" ||

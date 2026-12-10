@@ -17,7 +17,7 @@ func TestSettings(t *testing.T) {
 	}
 	f := newFixture(t, "")
 	for name, text := range bad {
-		f.write("opt/vks-toolbox.env", text)
+		f.write("opt/vks-terminal.env", text)
 		if _, err := loadSettings(f.e.settingsFile); err == nil {
 			t.Errorf("%s: no error", name)
 		}

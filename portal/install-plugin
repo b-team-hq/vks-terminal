@@ -71,7 +71,7 @@ if [ -n "$zipfile" ]; then
   manifest=$(unzip -p "$zipfile" manifest.json 2>/dev/null) || die "$zipfile has no manifest.json"
   jq -e '.name and .vendor and .version' <<<"$manifest" >/dev/null 2>&1 || die "$zipfile has no plugin manifest"
 else
-  manifest='{"name": "VKS Terminal", "vendor": "vks-toolbox"}'
+  manifest='{"name": "VKS Terminal", "vendor": "vks-terminal"}'
 fi
 plugin_name=$(jq -r .name <<<"$manifest")
 vendor=$(jq -r .vendor <<<"$manifest")

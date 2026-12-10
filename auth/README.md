@@ -8,7 +8,7 @@ the toolbox images carry it ([../image](../image/README.md)).
 ## Commands
 
 - `token`, run by the page over exec: keeps the portal session token, one line of at most 64 KiB on
-  standard input, in `$VKS_TOOLBOX_STATE/portal-token`. The token is never in an address or a
+  standard input, in `$VKS_TERMINAL_STATE/portal-token`. The token is never in an address or a
   command line.
 - `setup`, run by the pod's start: unless it exists, writes the kubeconfig `kubectl config` would
   write (of the files in `$KUBECONFIG`, the first that exists, else the last; without it,
@@ -20,7 +20,7 @@ the toolbox images carry it ([../image](../image/README.md)).
   cluster (five minutes); a `TokenCredentialRequest` with that JWT to the cluster's Pinniped
   Concierge (JWTAuthenticator `tm-vks-jwt-authenticator`) returns a client certificate in the
   user's name and VCF Automation groups (ten minutes). The certificate is cached in
-  `$VKS_TOOLBOX_STATE/cluster-credential.json` while more than a minute of it is left.
+  `$VKS_TERMINAL_STATE/cluster-credential.json` while more than a minute of it is left.
 - `status`, run by the user: how long the session and the cached certificate are valid, printing
   neither.
 - `version`.
@@ -31,12 +31,12 @@ again when the session has expired.
 
 ## Settings
 
-`$VKS_TOOLBOX_ENV` (default `/opt/vks-toolbox/vks-toolbox.env`), written by the page and read, never
-executed: `KEY='value'` lines, values only of `A-Z a-z 0-9 . _ : / @ + -`. Keys: `VCFA_URL` (https),
-`ORG`, `PROJECT`, `NAMESPACE`, `NAMESPACE_ENDPOINT` (`/proxy/k8s/namespaces/…`), `CLUSTER`,
-`CLUSTER_UID`, `CLUSTER_SERVER` (https), and optionally `PINNIPED_AUTHENTICATOR`. The cluster's CA
-is `cluster-ca.crt` next to the file. The state is in `$VKS_TOOLBOX_STATE` (default
-`/var/lib/vks-toolbox`).
+`$VKS_TERMINAL_ENV` (default `/opt/vks-terminal/vks-terminal.env`), written by the page and read,
+never executed: `KEY='value'` lines, values only of `A-Z a-z 0-9 . _ : / @ + -`. Keys: `VCFA_URL`
+(https), `ORG`, `PROJECT`, `NAMESPACE`, `NAMESPACE_ENDPOINT` (`/proxy/k8s/namespaces/…`),
+`CLUSTER`, `CLUSTER_UID`, `CLUSTER_SERVER` (https), and optionally `PINNIPED_AUTHENTICATOR`. The
+cluster's CA is `cluster-ca.crt` next to the file. The state is in `$VKS_TERMINAL_STATE` (default
+`/var/lib/vks-terminal`).
 
 ## Build and release
 

@@ -2,17 +2,17 @@
 # toolbox-info [--brief]: describes this VKS toolbox: the cluster it is for, its CLIs and their
 # versions, and in a VKS Terminal pod the kubectl contexts that act as you. With --brief, the two
 # lines a login shell shows first.
-k8s=${VKS_TOOLBOX_KUBERNETES:-?}
+k8s=${VKS_TERMINAL_KUBERNETES:-?}
 
 # A value from the pod's settings, which are KEY='value' lines: read as data, never run.
-setting() { sed -n "s/^$1='\(.*\)'\$/\1/p" "${VKS_TOOLBOX_ENV:-}" 2>/dev/null; }
+setting() { sed -n "s/^$1='\(.*\)'\$/\1/p" "${VKS_TERMINAL_ENV:-}" 2>/dev/null; }
 cluster=$(setting CLUSTER) namespace=$(setting NAMESPACE)
 
 # In a pod made by the VKS Terminal page, vks-terminal-auth setup has written kubectl's contexts.
 as_you() { [ -n "$cluster" ] && [ -s "${KUBECONFIG:-}" ]; }
 
 # A CLI and its version, as the image build recorded it.
-v() { printf '%s %s' "$1" "$(cat "/usr/local/share/vks-toolbox/versions/$1" 2>/dev/null || echo '?')"; }
+v() { printf '%s %s' "$1" "$(cat "/usr/local/share/vks-terminal/versions/$1" 2>/dev/null || echo '?')"; }
 
 brief() {
   if [ -n "$cluster" ]; then
