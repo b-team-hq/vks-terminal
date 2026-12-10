@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# build: vets and tests vks-terminal-auth, then builds its release from VERSION, in a pinned Go
+# container without network access (podman; macOS or Linux):
+#   dist/vks-terminal-auth_<version>_linux_amd64.tar.gz  the binary, ../LICENSE and Go's licence
+#   dist/SHA256SUMS
+#   image vks-terminal-auth:<version>  FROM scratch: that archive unpacked (/vks-terminal-auth and
+#                                      /licenses/); toolbox images copy the binary from its release
+#                                      in a registry, pinned by digest in ../image/auth.lock
+# The build is reproducible: the same source and Go image give the same binary, archive and image.
+#
+# usage: ./build
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+version=$(tr -d ' \n' < "$here/VERSION")
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "build: VERSION is not X.Y.Z" >&2; exit 1; }
+GO_IMAGE=docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+name=vks-terminal-auth_${version}_linux_amd64
+dist=$here/dist
+rm -rf "$dist"
+mkdir -p "$dist"
+
+podman run --rm --network none -e VERSION="$version" -e NAME="$name" -e GOTOOLCHAIN=local -e GOFLAGS=-mod=mod \
+  -v "$here:/src:ro,z" -v "$here/../LICENSE:/LICENSE:ro,z" -v "$dist:/dist:z" -w /src "$GO_IMAGE" sh -euc '
+    go vet ./...
+    go test -count=1 ./...
+    pkg=/tmp/pkg; mkdir -p $pkg/licenses
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
+      -ldflags "-s -w -X main.version=$VERSION" -o $pkg/vks-terminal-auth .
+    cp /LICENSE $pkg/licenses/LICENSE
+    cp "$(go env GOROOT)/LICENSE" $pkg/licenses/go.LICENSE
+    echo "vks-terminal-auth $VERSION, built with $(go version | cut -d" " -f3) (statically linked Go standard library: licenses/go.LICENSE)" \
+      > $pkg/licenses/NOTICE
+    chmod 0755 $pkg $pkg/licenses $pkg/vks-terminal-auth; chmod 0644 $pkg/licenses/*
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $pkg -cf - . | gzip -n -9 > "/dist/$NAME.tar.gz"
+    cd /dist && sha256sum "$NAME.tar.gz" > SHA256SUMS'
+
+# The image is the archive, unpacked (ADD keeps its modes).
+ctx=$(mktemp -d)
+cp "$dist/$name.tar.gz" "$ctx/"
+cat > "$ctx/Containerfile" <<EOF
+FROM scratch
+ADD $name.tar.gz /
+LABEL org.opencontainers.image.title="vks-terminal-auth" \\
+      org.opencontainers.image.description="VKS Terminal: the toolbox pod's credential helper for kubectl" \\
+      org.opencontainers.image.version="$version" \\
+      org.opencontainers.image.licenses="Apache-2.0" \\
+      vks-terminal-auth.archive-sha256="$(cut -d' ' -f1 "$dist/SHA256SUMS")"
+EOF
+podman build -q --timestamp 0 -t "vks-terminal-auth:$version" "$ctx" >/dev/null
+rm -rf "$ctx"
+echo "built vks-terminal-auth $version:"
+echo "  $(cat "$dist/SHA256SUMS")"
+echo "  image vks-terminal-auth:$version $(podman image inspect --format '{{.Id}}' "vks-terminal-auth:$version" | cut -c1-12)"
