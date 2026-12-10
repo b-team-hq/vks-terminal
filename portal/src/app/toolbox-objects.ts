@@ -1,0 +1,251 @@
+// What a user's toolbox pod for a VKS cluster is: its name, image, labels, the pod and ConfigMap
+// objects, and how its state reads. The pod runs the toolbox image for the cluster's Kubernetes
+// version (image/ in this repository), from the repository the cluster's vks-terminal add-on names
+// (addon/), and holds no administrator credential: kubectl acts as the user, with the portal
+// session the page passes in (vks-terminal-auth, auth/). toolbox-pod.ts creates and manages it.
+import type { PodObject } from './kubernetes-objects';
+import type { PluginSettings } from './plugin-settings';
+import type { AddonSettings, ClusterAccess, VksCluster, VsphereNamespace } from './vcfa';
+
+/** The label that marks toolbox pods (and their ConfigMaps), and its value. */
+const NAME_LABEL = 'app.kubernetes.io/name';
+const NAME = 'vks-toolbox';
+/** The label naming the cluster a toolbox is for. */
+const CLUSTER_LABEL = 'vks-toolbox/cluster';
+/** The annotation naming the user a toolbox belongs to. */
+const USER_ANNOTATION = 'vks-toolbox/user';
+
+/** Selects every user's toolbox pods (see usersToolboxes). */
+export const TOOLBOX_SELECTOR = `${NAME_LABEL}=${NAME}`;
+
+const SAFE = /^[A-Za-z0-9._:/@+-]*$/;
+const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const REPOSITORY = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)+$/;
+
+/** What the image's start (toolbox-start) prints when the pod is ready, or cannot be. */
+export const READY_LINE = 'vks-toolbox: ready';
+export const FAILED_LINE = 'vks-toolbox: install failed';
+
+async function sha256Prefix(text: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)),
+  );
+  return Array.from(digest.slice(0, 4), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The name of a user's toolbox pod (and ConfigMap) for a cluster: <cluster>-toolbox-<user>. The
+ * user part is the user name in lower case (A-Z only) with every run of other characters than a-z
+ * and 0-9 as one '-'. If that changed the name, or the pod name would be longer than 63
+ * characters, the part is cut to fit and ends in the first 8 hex digits of the user name's
+ * SHA-256, so different users never share a pod.
+ */
+export async function toolboxName(cluster: string, user: string): Promise<string> {
+  const prefix = `${cluster}-toolbox-`;
+  const lower = user.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const slug = lower
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '');
+  const room = 63 - prefix.length;
+  let part = slug;
+  if (!slug || slug !== lower || slug.length > room) {
+    const keep = slug.slice(0, Math.max(0, room - 9)).replace(/-+$/, '');
+    const hash = await sha256Prefix(user);
+    part = keep ? `${keep}-${hash}` : hash;
+  }
+  const name = prefix + part;
+  if (!DNS_LABEL.test(name)) {
+    throw new Error(
+      `Cluster ${cluster} has no toolbox: its name is not a DNS label of at most 46 characters.`,
+    );
+  }
+  return name;
+}
+
+/** The user a toolbox pod belongs to (empty for a pod made before toolboxes were per user). */
+export function toolboxUser(pod: PodObject): string {
+  return pod.metadata.annotations?.[USER_ANNOTATION] ?? '';
+}
+
+/** USER's own toolbox pods among PODS (as TOOLBOX_SELECTOR selects them), by cluster name. */
+export function usersToolboxes(pods: PodObject[], user: string): Map<string, PodObject> {
+  const toolboxes = new Map<string, PodObject>();
+  for (const p of pods) {
+    const cluster = p.metadata.labels?.[CLUSTER_LABEL];
+    if (cluster && toolboxUser(p) === user) {
+      toolboxes.set(cluster, p);
+    }
+  }
+  return toolboxes;
+}
+
+/** The Kubernetes minor version of a cluster version such as v1.36.6+vmware.2 (1.36), or ''. */
+export function kubernetesMinor(version: string): string {
+  return /^v?(1\.[0-9]+)\./.exec(version)?.[1] ?? '';
+}
+
+/**
+ * The toolbox image for a cluster: the add-on's repository, tagged with the cluster's minor
+ * version.
+ */
+export function toolboxImage(addon: AddonSettings, cluster: VksCluster): string {
+  const minor = kubernetesMinor(cluster.version);
+  if (!minor) {
+    throw new Error(
+      `Cluster ${cluster.name} has no Kubernetes version the toolbox knows ` +
+        `(${cluster.version || 'none'}).`,
+    );
+  }
+  if (!REPOSITORY.test(addon.imageRepository)) {
+    throw new Error(
+      `The vks-terminal add-on of cluster ${cluster.name} names no valid image repository ` +
+        `(${addon.imageRepository}).`,
+    );
+  }
+  return `${addon.imageRepository}:${minor}`;
+}
+
+/**
+ * The pod's settings file, vks-toolbox.env, for the image's toolbox-start and vks-terminal-auth:
+ * KEY='value' lines, the values restricted to safe characters.
+ */
+function settingsFile(values: [string, string][]): string {
+  return values
+    .map(([key, value]) => {
+      if (!SAFE.test(value)) {
+        throw new Error(`Unexpected characters in the ${key} setting: ${value}`);
+      }
+      return `${key}='${value}'\n`;
+    })
+    .join('');
+}
+
+/** The ConfigMap and pod of a user's toolbox for a cluster, and the image the pod runs. */
+export function toolboxObjects(o: {
+  ns: VsphereNamespace;
+  cluster: VksCluster;
+  access: ClusterAccess;
+  org: string;
+  settings: PluginSettings;
+  addon: AddonSettings;
+  name: string;
+  user: string;
+}): { configMap: { metadata: { name: string } }; pod: object; image: string } {
+  const name = o.name;
+  const image = toolboxImage(o.addon, o.cluster);
+  const env = settingsFile([
+    ['VCFA_URL', o.settings.vcfaUrl],
+    ['ORG', o.org],
+    ['PROJECT', o.ns.project],
+    ['NAMESPACE', o.ns.name],
+    ['NAMESPACE_ENDPOINT', o.ns.endpoint],
+    ['CLUSTER', o.cluster.name],
+    ['CLUSTER_UID', o.cluster.uid],
+    ['CLUSTER_SERVER', o.access.server],
+  ]);
+  const metadata = {
+    name,
+    namespace: o.ns.name,
+    labels: {
+      [NAME_LABEL]: NAME,
+      'app.kubernetes.io/instance': name,
+      [CLUSTER_LABEL]: o.cluster.name,
+    },
+    annotations: { [USER_ANNOTATION]: o.user },
+    // Deleting the cluster deletes its toolbox.
+    ownerReferences: [
+      {
+        apiVersion: 'cluster.x-k8s.io/v1beta1',
+        kind: 'Cluster',
+        name: o.cluster.name,
+        uid: o.cluster.uid,
+      },
+    ],
+  };
+  // The pod's settings and CAs only: everything else is in the image.
+  const data: Record<string, string> = {
+    'vks-toolbox.env': env,
+    'cluster-ca.crt': o.access.ca,
+  };
+  if (o.settings.ca) {
+    data['ca.crt'] = o.settings.ca;
+  }
+  const configMap = { apiVersion: 'v1', kind: 'ConfigMap', metadata, data };
+  const writable = (n: string) => ({ name: n, emptyDir: {} });
+  // A vSphere Pod's size is its limits; CPU and memory requests would become vSphere reservations.
+  // The image's user (toolbox, 1000) without privileges, on a read-only root filesystem: the
+  // image's start needs only the settings (/opt/vks-toolbox) and three writable directories.
+  const pod = {
+    apiVersion: 'v1',
+    kind: 'Pod',
+    metadata,
+    spec: {
+      restartPolicy: 'Always',
+      securityContext: {
+        runAsNonRoot: true,
+        runAsUser: 1000,
+        runAsGroup: 1000,
+        seccompProfile: { type: 'RuntimeDefault' },
+      },
+      containers: [
+        {
+          name: 'toolbox',
+          image,
+          imagePullPolicy: 'Always',
+          resources: {
+            limits: { cpu: '2', memory: '2Gi', 'ephemeral-storage': '4Gi' },
+            requests: { cpu: '0', memory: '0' },
+          },
+          securityContext: {
+            allowPrivilegeEscalation: false,
+            readOnlyRootFilesystem: true,
+            capabilities: { drop: ['ALL'] },
+          },
+          volumeMounts: [
+            { name: 'settings', mountPath: '/opt/vks-toolbox', readOnly: true },
+            { name: 'state', mountPath: '/var/lib/vks-toolbox' },
+            { name: 'home', mountPath: '/home/toolbox' },
+            { name: 'tmp', mountPath: '/tmp' },
+          ],
+        },
+      ],
+      volumes: [
+        { name: 'settings', configMap: { name, defaultMode: 0o444 } },
+        writable('state'),
+        writable('home'),
+        writable('tmp'),
+      ],
+    },
+  };
+  return { configMap, pod, image };
+}
+
+/** A short state of a pod for the progress display, e.g. "Pending: ContainerCreating". */
+export function podState(pod: PodObject): string {
+  const st = pod.status ?? {};
+  const c = st.containerStatuses?.[0]?.state;
+  const why =
+    c?.waiting?.reason ??
+    c?.terminated?.reason ??
+    st.reason ??
+    st.conditions?.find((x) => x.status !== 'True' && x.reason)?.reason ??
+    '';
+  const detail = c?.waiting?.message ?? st.message ?? '';
+  return (
+    [st.phase ?? 'Pending', why].filter(Boolean).join(': ') +
+    (detail ? ` (${detail.slice(0, 200)})` : '')
+  );
+}
+
+/** Waiting reasons that do not fix themselves. */
+export const STUCK = new RegExp(
+  [
+    'ErrImagePull',
+    'ImagePullBackOff',
+    'InvalidImageName',
+    'CreateContainerConfigError',
+    'CreateContainerError',
+    'CrashLoopBackOff',
+  ].join('|'),
+);
