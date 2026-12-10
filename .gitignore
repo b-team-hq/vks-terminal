@@ -3,6 +3,6 @@
 /addon/dist/
 /portal/dist/
 
-# Portal dependencies and cache, if npm runs here (portal/build.sh builds in a folder of its own).
+# Portal dependencies and Angular's build cache (npm ci and npm run build run in portal/).
 /portal/node_modules/
 /portal/.angular/
