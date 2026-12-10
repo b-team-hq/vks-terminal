@@ -1,0 +1,50 @@
+// The parts of the Kubernetes objects the page reads: from the CCI API (vSphere Namespaces and
+// projects) and from each vSphere Namespace's Kubernetes API (clusters, pods, Secrets and
+// ConfigMaps).
+
+export interface Meta {
+  name: string;
+  namespace?: string;
+  uid?: string;
+  labels?: Record<string, string>;
+  annotations?: Record<string, string>;
+}
+export interface List<T> {
+  items?: T[];
+}
+export interface ProjectObject {
+  metadata: Meta;
+}
+export interface SupervisorNamespaceObject {
+  metadata: Meta;
+  status?: { phase?: string; namespaceEndpointURL?: string };
+}
+export interface ClusterObject {
+  metadata: Meta;
+  spec?: { topology?: { version?: string } };
+  status?: {
+    phase?: string;
+    controlPlaneReady?: boolean;
+    initialization?: { controlPlaneInitialized?: boolean };
+  };
+}
+export interface PodObject {
+  metadata: Meta;
+  status?: {
+    phase?: string;
+    reason?: string;
+    message?: string;
+    conditions?: { type: string; status: string; reason?: string; message?: string }[];
+    containerStatuses?: {
+      restartCount?: number;
+      state?: {
+        waiting?: { reason?: string; message?: string };
+        terminated?: { reason?: string; exitCode?: number };
+      };
+    }[];
+  };
+}
+/** A Secret or a ConfigMap: its data, by key (base64 in a Secret). */
+export interface DataObject {
+  data?: Record<string, string>;
+}

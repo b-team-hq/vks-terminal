@@ -1,0 +1,53 @@
+// The commands the page runs in the toolbox pod over the exec websocket (Vcfa.execUrl). VCF
+// Automation's vSphere Namespace proxy decodes the query once more before passing it on: an & in an
+// argument splits it, + becomes a space and %XX is decoded. So no argument may hold those
+// characters (Vcfa.execUrl refuses one that does).
+
+/** A user's name made safe for a file name: it names the user's shell in a toolbox pod. */
+export function shellName(user: string): string {
+  return (
+    user
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^[.-]+/, '')
+      .slice(0, 64) || 'shell'
+  );
+}
+
+/**
+ * The command for the user's shell, ROWS by COLS characters. The shell runs under dtach, one per
+ * user (SHELL, from shellName, names it), so it outlives the connection: connecting again returns
+ * to it. Without dtach (an older toolbox) it is a plain login shell.
+ *
+ * The command sets the terminal's size itself (stty), because in a vSphere Pod the exec size
+ * messages do not work (see ExecSession). Returning to a shell, it first ends that shell's
+ * earlier clients (exec processes, parent 0, that a dropped connection leaves behind; the
+ * shell's own dtach process is never one of them), then attaches one row short and sets the
+ * full size half a second later: a real size change makes the shell, or a full-screen program,
+ * redraw what a fresh terminal would otherwise not show.
+ */
+export function shellCommand(shell: string, rows: number, cols: number): string[] {
+  const dtach = 'dtach -A "$s" -E -z -r winch bash -l';
+  // The indentation shows the script's nesting, so Prettier leaves it alone.
+  // prettier-ignore
+  const script = 'd=/tmp/vks-terminal; s="$d/$1"; mkdir -p "$d"; ' +
+    'if command -v dtach >/dev/null; then ' +
+      'if command -v ps >/dev/null; then ps -eo pid=,ppid=,args= | while read -r pid ppid args; do ' +
+        'if [ "$ppid" = 0 ]; then if [ "$args" = "dtach -A $s -E -z -r winch bash -l" ]; then kill "$pid"; fi; fi; ' +
+      'done; fi; ' +
+      'if [ -S "$s" ]; then if command -v setsid >/dev/null; then ' +
+        'stty rows "$(($2 - 1))" cols "$3"; ' +
+        `setsid -f sh -c 'sleep 0.5; stty rows "$1" cols "$2"' redraw "$2" "$3" >/dev/null 2>/dev/null; ` +
+      'else stty rows "$2" cols "$3"; fi; else stty rows "$2" cols "$3"; fi; ' +
+      `exec env TERM=xterm-256color ${dtach}; ` +
+    'fi; ' +
+    'stty rows "$2" cols "$3"; exec env TERM=xterm-256color bash -l';
+  const size = (n: number, min: number) => String(Math.max(min, Math.floor(n) || min));
+  return ['sh', '-c', script, 'vks-terminal', shell, size(rows, 2), size(cols, 10)];
+}
+
+/**
+ * The command that takes the user's session token on its standard input: `vks-terminal-auth
+ * token` (auth/ in this repository; see runExec).
+ */
+export const TOKEN_COMMAND = ['/usr/local/bin/vks-terminal-auth', 'token'];
