@@ -12,7 +12,7 @@ IMGPKG ?= imgpkg
 PUSH ?= $(PULL)
 VERSION := $(shell cat VERSION)
 REF = vks-terminal.$(DOMAIN)
-CATALOG = $(PUSH)/vks-terminal/vks-terminal-repo
+CATALOG = $(PUSH)/vks-terminal/catalog
 # The digest of the catalog's tag stable, or nothing before the first release.
 PUBLISHED = $(shell $(IMGPKG) tag resolve -i $(CATALOG):stable 2>/dev/null)
 # This version's Package, once it is in the catalog.

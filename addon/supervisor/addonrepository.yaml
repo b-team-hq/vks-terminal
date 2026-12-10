@@ -28,7 +28,7 @@ spec:
   version: "1.0.0"
   fetch:
     imgpkgBundle:
-      imageURL: #@ data.values.pull + "/vks-terminal/vks-terminal-repo:stable"
+      imageURL: #@ data.values.pull + "/vks-terminal/catalog:stable"
 ---
 apiVersion: addons.kubernetes.vmware.com/v1alpha1
 kind: AddonRepositoryInstall

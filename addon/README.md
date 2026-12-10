@@ -65,7 +65,7 @@ label (or the AddonInstall) takes it off again, and the page stops offering a te
 
 ## Release
 
-Every release adds one version to a catalog, the imgpkg bundle `vks-terminal/vks-terminal-repo`.
+Every release adds one version to a catalog, the imgpkg bundle `vks-terminal/catalog`.
 The catalog only grows: a released version's Package is never rendered again, because it carries
 its AddonConfigDefinition and clusters may be using it. Tag `stable` is the latest catalog, and tag
 `<version>` the catalog as that version was released. The catalog lives in the registry alone.
