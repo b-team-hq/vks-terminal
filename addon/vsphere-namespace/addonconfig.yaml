@@ -1,0 +1,19 @@
+# One cluster's values for the vks-terminal add-on, optional, before or after the label. It must be
+# named <cluster>-vks-terminal and sit in the cluster's vSphere Namespace. The values, their meaning
+# and their defaults: ../package/addon-config-definition.yaml (spec.schema).
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonConfig
+metadata:
+  name: my-cluster-vks-terminal
+  namespace: my-namespace
+  annotations:
+    # Deleted with the cluster's ClusterAddon: when the cluster loses the label, or is deleted.
+    # Without it, the AddonConfig stays behind.
+    clusteraddon.addons.kubernetes.vmware.com/owned-for-deletion: "true"
+spec:
+  values:
+    rbac:
+      bindings:
+        # A VCF Automation group as the cluster sees it (kubectl auth whoami in a toolbox shows the
+        # user's groups), and a ClusterRole of the cluster, such as view, edit or admin.
+        - {group: my-group, clusterRole: view}

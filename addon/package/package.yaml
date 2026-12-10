@@ -1,0 +1,35 @@
+#@ load("@ytt:data", "data")
+#@ load("release.star", "ref")
+#! The release's Package, in the catalog. It carries the add-on's AddonConfigDefinition
+#! (addon-config-definition.yaml, gzipped, in base64) and, inline, the ytt templates the cluster
+#! renders (../cluster), so a cluster fetches nothing but the catalog.
+---
+apiVersion: data.packaging.carvel.dev/v1alpha1
+kind: Package
+metadata:
+  name: #@ ref() + "." + data.values.version
+  annotations:
+    addon.kubernetes.vmware.com/addon-name: vks-terminal
+    #! In one line: GNU base64 breaks its output into lines, which the split and join remove.
+    addons.kubernetes.vmware.com/addon-config-definition: #@ "".join(data.read("acd.gz.b64").split())
+spec:
+  refName: #@ ref()
+  version: #@ data.values.version
+  licenses: [Apache-2.0]
+  #! Every cluster from Kubernetes 1.34 on. No upper bound: a newer cluster's upgrade must not wait for
+  #! this add-on; the page says when there is no toolbox image for a cluster's version yet.
+  kubernetesVersionSelection:
+    constraints: ">=1.34.0"
+  template:
+    spec:
+      fetch:
+      - inline:
+          #! The cluster templates, which the Makefile hands to ytt as config/<file>.
+          paths: #@ {f: data.read(f) for f in data.list() if f.startswith("config/")}
+      template:
+      - ytt:
+          paths: [config/]
+      deploy:
+      - kapp:
+          #! Without rbac.bindings the add-on deploys nothing in the cluster.
+          rawOptions: ["--dangerous-allow-empty-list-of-resources=true"]
