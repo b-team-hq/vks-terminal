@@ -17,9 +17,9 @@ flowchart TB
   end
 
   subgraph vcfa["VCF Automation"]
-    plugin["VKS Terminal<br/>portal plugin"]
     cci["CCI API"]
     proxy["Kubernetes proxy"]
+    plugin["VKS Terminal<br/>portal plugin"]
   end
 
   subgraph supervisor["Supervisor"]
@@ -44,9 +44,9 @@ flowchart TB
   addons -- "makes" --> cm
   addons -- "makes" --> rbac
 
-  page -- "loaded from" --> plugin
   page -- "1 vSphere Namespaces" --> cci
   page -- "1 clusters, ConfigMaps<br/>2 create the pod<br/>4, 5 terminal, session token" --> proxy
+  page -- "loaded from" --> plugin
   proxy --> ns
   registry -- "3 image" --> pod
   pod -- "6 JWT for the cluster" --> cci
