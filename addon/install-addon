@@ -76,7 +76,7 @@ ask() {
 
 vc=; supervisor=; user=${VSPHERE_USER:-}; ca=; files=; mode=; yes=
 enables=(); resolves=(); curlopts=(--proto '=https')
-val() { [ "$2" != - ] && [ -n "$2" ] || die "$1 needs a value"; }
+val() { if [ "$2" = - ] || [ -z "$2" ]; then die "$1 needs a value"; fi; }
 set_mode() { [ -z "$mode" ] || [ "$mode" = "$1" ] || die "one of --every-cluster, --per-namespace, --status, --remove"; mode=$1; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -97,7 +97,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -n "$vc" ] && [ -n "$mode" ] || { usage >&2; exit 2; }
+if [ -z "$vc" ] || [ -z "$mode" ]; then usage >&2; exit 2; fi
 [[ $vc =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "--vcenter must be a host name, e.g. vcenter.example.com"
 [ ${#enables[@]} -eq 0 ] || [ "$mode" = per-namespace ] || die "--enable goes with --per-namespace"
 for n in "${enables[@]+"${enables[@]}"}"; do
@@ -141,7 +141,7 @@ if [ -n "$file" ]; then
         die "could not download $f from $releases/v$v"
     done
     want=$(awk -v f="$file" '$2 == f || $2 == "*" f {print $1}' "$work/SHA256SUMS")
-    [ -n "$want" ] && [ "$want" = "$(sha256 "$work/$file")" ] || die "$file does not match the release's SHA256SUMS"
+    if [ -z "$want" ] || [ "$want" != "$(sha256 "$work/$file")" ]; then die "$file does not match the release's SHA256SUMS"; fi
   fi
 fi
 
@@ -356,7 +356,7 @@ every_cluster() {
   local f=$work/supervisor-service.yaml svc ver state body
   svc=$(awk '/^kind: Package$/ {p = 1} p && /^  refName:/ {print $2; exit}' "$f" | tr -d "\"'")
   ver=$(awk '/^kind: Package$/ {p = 1} p && /^  version:/ {print $2; exit}' "$f" | tr -d "\"'")
-  [[ $svc == vks-terminal.* ]] && [[ $ver =~ ^[0-9]+[.][0-9]+[.][0-9]+ ]] || die "$f is not VKS Terminal's Supervisor Service"
+  if [[ $svc != vks-terminal.* ]] || ! [[ $ver =~ ^[0-9]+[.][0-9]+[.][0-9]+ ]]; then die "$f is not VKS Terminal's Supervisor Service"; fi
   local cur cur_ver cur_status
   read -r cur cur_ver cur_status <<<"$service" || true
   if [ "$cur" = "$svc" ] && [ "$cur_ver" = "$ver" ]; then
