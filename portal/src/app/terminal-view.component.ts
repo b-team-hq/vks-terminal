@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import type { Target } from './cluster-list.component';
 import { shellCommand, shellName } from './pod-commands';
@@ -95,6 +96,7 @@ export class TerminalViewComponent implements AfterViewInit, OnDestroy {
   private term!: Terminal;
   private fit = new FitAddon();
   private observer?: ResizeObserver;
+  private pixelRatio?: MediaQueryList;
   private session?: ExecSession;
   private run = 0;
   private reconnects = 0;
@@ -125,9 +127,11 @@ export class TerminalViewComponent implements AfterViewInit, OnDestroy {
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = '11';
     this.term.open(this.screen.nativeElement);
+    this.useWebgl();
     this.refit();
     this.observer = new ResizeObserver(() => this.refit());
     this.observer.observe(this.screen.nativeElement);
+    this.watchPixelRatio();
     this.term.onData((d) => this.session?.send(d));
     this.term.onBinary((d) => this.session?.sendBinary(d));
     this.term.onResize(() => this.resized());
@@ -141,8 +145,48 @@ export class TerminalViewComponent implements AfterViewInit, OnDestroy {
     clearInterval(this.tokenTimer);
     this.session?.close();
     this.observer?.disconnect();
+    this.pixelRatio?.removeEventListener('change', this.pixelRatioChanged);
     this.term?.dispose();
   }
+
+  /**
+   * Draws the terminal with WebGL, which puts every character exactly in its cell. xterm.js's
+   * default DOM renderer lays each row out as text, and a browser that draws characters slightly
+   * wider than the cell (Chrome on macOS did) pushes the last columns past the row's end, where
+   * they are cut off: k9s lost its right border. Without WebGL, or when the browser takes its
+   * context away, the terminal stays with (or goes back to) the DOM renderer.
+   */
+  private useWebgl(): void {
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        webgl.dispose();
+        // The DOM renderer's cells may differ in width.
+        this.refit();
+      });
+      this.term.loadAddon(webgl);
+    } catch {
+      // no WebGL2 here: the DOM renderer draws
+    }
+  }
+
+  /**
+   * Fits the terminal again when the device pixel ratio changes (the window moved to a screen with
+   * another ratio): its cells change size while its box does not, so the ResizeObserver stays
+   * quiet. WebGL cells are whole device pixels wide, so a terminal moved from one screen to another
+   * could otherwise be drawn wider than its box.
+   */
+  private watchPixelRatio(): void {
+    this.pixelRatio?.removeEventListener('change', this.pixelRatioChanged);
+    this.pixelRatio = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    this.pixelRatio.addEventListener('change', this.pixelRatioChanged);
+  }
+
+  private readonly pixelRatioChanged = (): void => {
+    this.watchPixelRatio();
+    // After xterm.js has measured its cells at the new ratio.
+    setTimeout(() => this.refit());
+  };
 
   private refit(): void {
     try {

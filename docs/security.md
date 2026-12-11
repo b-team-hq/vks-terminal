@@ -77,10 +77,10 @@ vulnerabilities that Ubuntu has patched.
   both.
 - **vks-terminal-auth** uses Go's standard library only; its archive carries Go's licence, for the
   statically linked standard library.
-- **The plugin** bundles xterm.js and its fit and Unicode 11 add-ons (MIT); `3rdpartylicenses.txt`
-  in the zip lists every bundled package. Its menu icon, `assets/terminal.svg`, is Clarity's
-  `terminal` icon (MIT; the notice is in the file). Angular and rxjs come from the portal at run
-  time; the zip carries copies only as a fallback.
+- **The plugin** bundles xterm.js and its fit, Unicode 11 and WebGL add-ons (MIT);
+  `3rdpartylicenses.txt` in the zip lists every bundled package. Its menu icon,
+  `assets/terminal.svg`, is Clarity's `terminal` icon (MIT; the notice is in the file). Angular and
+  rxjs come from the portal at run time; the zip carries copies only as a fallback.
 - **No VCF Automation SDK code.** The plugin API, `@vcfa/container-hooks`, always comes from the
   portal, so the zip holds none of the SDK, which has its own licence.
 - **The toolbox images** hold third-party software. `/usr/share/doc/vks-terminal/THIRD-PARTY` in
