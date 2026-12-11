@@ -47,7 +47,8 @@ npm run format        # after changing the code: lays it out with Prettier
 `npm ci` installs the packages at the versions pinned in `package-lock.json`, without running
 their install scripts, and refuses a Node.js older than 22.14 (`.npmrc`). `npm run build` runs
 `ng build`, then `zip.mjs`, which zips the build with the repository's `LICENSE` (and checks that
-`package.json` and `public/manifest.json` give the same version). The zip holds no environment
+`package.json`, `package-lock.json` and `public/manifest.json` give VKS Terminal's version,
+`../VERSION`). The zip holds no environment
 settings, so one build serves every VCF environment. `npm run format` formats the code in `src/`,
 `zip.mjs` and `webpack.config.js` at 100 characters a line (`.prettierrc.json`); it leaves the
 components' inline templates as written.
@@ -115,9 +116,11 @@ plugin setting: it comes from each cluster's add-on.
   (`/proxy/k8s/namespaces/<urn>`).
 - **Reads the add-on:** ConfigMap `<cluster>-vks-terminal` in the cluster's vSphere Namespace,
   which VKS makes from the cluster's add-on: its `imageRepository`. The pod's image is that
-  repository tagged with the cluster's Kubernetes minor version (`spec.topology.version`
-  `v1.36.6+vmware.2` gives `:1.36`). If there is no image for a version, the pull fails and the
-  page says so.
+  repository tagged with the cluster's Kubernetes minor version and the plugin's own version
+  (`spec.topology.version` `v1.36.6+vmware.2` and plugin 0.6.0 give `:1.36-0.6.0`): only the image
+  of the same version is known to match the pod the plugin makes
+  ([../README.md](../README.md#versions)). If there is no image for a version, the pull fails and
+  the page says so.
 - **Creates on first open:** the signed-in user's own vSphere Pod `<cluster>-toolbox-<user>`
   and a ConfigMap of the same name (the settings, the optional CA, the cluster's API server
   address and CA). `<user>` is the user's VCF Automation name in lower case, with every run of

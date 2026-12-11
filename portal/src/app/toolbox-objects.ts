@@ -6,6 +6,7 @@
 import type { PodObject } from './kubernetes-objects';
 import type { PluginSettings } from './plugin-settings';
 import type { AddonSettings, ClusterAccess, VksCluster, VsphereNamespace } from './vcfa';
+import { VERSION } from './version';
 
 /** The label that marks toolbox pods (and their ConfigMaps), and its value. */
 const NAME_LABEL = 'app.kubernetes.io/name';
@@ -87,7 +88,8 @@ export function kubernetesMinor(version: string): string {
 
 /**
  * The toolbox image for a cluster: the add-on's repository, tagged with the cluster's minor
- * version.
+ * version and this plugin's version (VKS Terminal's), such as :1.36-0.6.0. Only the image of the
+ * same version is known to match what this plugin expects of a pod.
  */
 export function toolboxImage(addon: AddonSettings, cluster: VksCluster): string {
   const minor = kubernetesMinor(cluster.version);
@@ -103,7 +105,7 @@ export function toolboxImage(addon: AddonSettings, cluster: VksCluster): string 
         `(${addon.imageRepository}).`,
     );
   }
-  return `${addon.imageRepository}:${minor}`;
+  return `${addon.imageRepository}:${minor}-${VERSION}`;
 }
 
 /**
@@ -150,6 +152,8 @@ export function toolboxObjects(o: {
     labels: {
       [NAME_LABEL]: NAME,
       'app.kubernetes.io/instance': name,
+      // The version of the plugin that made it, and of its image.
+      'app.kubernetes.io/version': VERSION,
       [CLUSTER_LABEL]: o.cluster.name,
     },
     annotations: { [USER_ANNOTATION]: o.user },

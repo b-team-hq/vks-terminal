@@ -2,6 +2,7 @@ import { Component, OnInit, inject, output, signal } from '@angular/core';
 import type { PodObject } from './kubernetes-objects';
 import { TOOLBOX_SELECTOR, kubernetesMinor, podState, usersToolboxes } from './toolbox-objects';
 import { AddonSettings, Vcfa, VksCluster, VsphereNamespace, message } from './vcfa';
+import { VERSION } from './version';
 
 export interface Target {
   ns: VsphereNamespace;
@@ -177,7 +178,7 @@ export class ClusterListComponent implements OnInit {
       return r.addonError;
     }
     return r.addon
-      ? `Toolbox image ${r.addon.imageRepository}:${kubernetesMinor(c.version) || '?'}`
+      ? `Toolbox image ${r.addon.imageRepository}:${kubernetesMinor(c.version) || '?'}-${VERSION}`
       : '';
   }
 
