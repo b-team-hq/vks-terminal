@@ -131,6 +131,6 @@ request changes; merge once **CI result** is green.
 
 | Page | What it explains |
 | --- | --- |
-| [docs/architecture.md](docs/architecture.md) | How a terminal works, from the click to a shell that acts as the user |
+| [docs/architecture.md](docs/architecture.md) | The parts in one diagram, and how a terminal works, from the click to a shell that acts as the user |
 | [docs/security.md](docs/security.md) | What VKS Terminal trusts and holds, and what it does not protect against |
 | [docs/toolbox.md](docs/toolbox.md) | The tools in a toolbox, their versions, and why there is no vcf CLI |

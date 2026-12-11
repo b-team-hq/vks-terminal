@@ -6,6 +6,53 @@ what the parts expect of each other. To set VKS Terminal up or change a part, st
 
 ## The parts
 
+```mermaid
+flowchart TB
+  provider(["Provider administrator:<br/>install-plugin"])
+  vsphere(["vSphere administrator:<br/>install-addon"])
+  registry[("Registry, ghcr.io or your own:<br/>add-on catalog, toolbox images")]
+
+  subgraph browser["User's browser"]
+    page["VKS Terminal<br/>(portal plugin)"]
+  end
+
+  subgraph vcfa["VCF Automation"]
+    cci["CCI API"]
+    proxy["Kubernetes proxy"]
+  end
+
+  subgraph supervisor["Supervisor"]
+    addons["VKS add-ons"]
+    subgraph ns["vSphere Namespace"]
+      cm["ConfigMap<br/>per cluster:<br/>the switch"]
+      pod["Toolbox pods,<br/>one per user<br/>and cluster"]
+    end
+  end
+
+  subgraph cluster["VKS cluster"]
+    pinniped["Pinniped Concierge"]
+    api["API server"]
+    rbac["ClusterRoleBindings<br/>for VCF Automation groups"]
+  end
+
+  provider -. "plugin and its settings" .-> vcfa
+  vsphere -. "Supervisor Service,<br/>or registration" .-> addons
+  registry -. "catalog" .-> addons
+  addons -- "makes" --> cm
+  addons -- "makes" --> rbac
+
+  page -- "1 vSphere Namespaces" --> cci
+  page -- "1 clusters, ConfigMaps<br/>2 create the pod<br/>4, 5 terminal, session token" --> proxy
+  proxy --> ns
+  registry -- "3 image" --> pod
+  pod -- "6 JWT for the cluster" --> cci
+  pod -- "6 certificate" --> pinniped
+  pod -- "6 kubectl, as the user" --> api
+```
+
+Dashed lines are set up once, by administrators. Numbers are the steps
+[from a click to a shell](#from-a-click-to-a-shell).
+
 | Part | Runs in | What it does |
 | --- | --- | --- |
 | [add-on](../addon/README.md) | The Supervisor (VKS) | Makes ConfigMap `<cluster>-vks-terminal` in the cluster's vSphere Namespace, with `imageRepository` and `addonVersion`: the switch the page reads. Binds VCF Automation groups to cluster roles in the cluster. |
