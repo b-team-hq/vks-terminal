@@ -1,5 +1,0 @@
-# auth.lock: the vks-terminal-auth release the toolbox images carry (../auth), by digest, as the build
-# arguments AUTH_VERSION and AUTH_IMAGE (podman build --build-arg-file). Written when a release is
-# published. Do not edit by hand.
-AUTH_VERSION=0.1.0
-AUTH_IMAGE=registry.example.com/vks-terminal/vks-terminal-auth@sha256:db3f4d4c1f4fd8f8b464712bbdac37e57d995d68911c85639871d48ee5e7b3b8

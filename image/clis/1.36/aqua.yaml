@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/aquaproj/aqua/main/json-schema/aqua-yaml.json
 # The CLIs of vks-terminal:1.36-<version>, for clusters that run Kubernetes 1.36. Each follows the
 # version line in its comment (its newest patch release), which the Kubernetes 1.36 releases of the
-# VKS catalog decide (see ../../README.md, "Which CLI versions"). The version: fields keep
+# VKS catalog decide (see ../../../docs/toolbox.md, "Which versions"). The version: fields keep
 # aqua update from moving them past their line: change them by hand.
 checksum:
   enabled: true

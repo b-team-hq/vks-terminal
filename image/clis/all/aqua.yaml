@@ -3,7 +3,7 @@
 # its comment (its newest patch release): aqua update leaves it alone, so change it by hand. A
 # package named name@version takes the latest release: aqua update moves it.
 # The lines come from a VCF 9.1.2 Supervisor's add-on repository vks-addons 3.7.0-20260723 (see
-# ../../README.md, "Which CLI versions"); ../../Containerfile labels the images with it.
+# ../../../docs/toolbox.md, "Which versions"); ../../Containerfile labels the images with it.
 checksum:
   enabled: true
   require_checksum: true
