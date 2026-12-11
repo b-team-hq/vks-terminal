@@ -54,9 +54,9 @@ jobs:
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
           # VERSION, VKS Terminal's, is every part's.
-          part auth 'auth/|VERSION$|LICENSE$'
-          part portal 'portal/|VERSION$|LICENSE$'
-          part image 'image/|auth/|VERSION$|LICENSE$'
+          part auth 'auth/|VERSION$|LICENSE$|NOTICE$'
+          part portal 'portal/|VERSION$|LICENSE$|NOTICE$'
+          part image 'image/|auth/|VERSION$|LICENSE$|NOTICE$'
           part addon 'addon/|VERSION$|\.github/actions/carvel/'
           # The Kubernetes minor versions there are images for: one image job each.
           echo "kubernetes=$(find image/clis -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -printf '%f\n' | sort -V |
@@ -129,6 +129,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the CLIs' licence files against their projects
+        run: image/licenses/update --check
       - name: Build vks-terminal-auth, then the image with it
         run: make -C image KUBERNETES="$KUBERNETES"
       - name: Test the image

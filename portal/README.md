@@ -58,8 +58,8 @@ npm run build   # makes dist/vks-terminal-<version>.zip
 ```
 
 `npm ci` installs the versions pinned in `package-lock.json`, without running their install
-scripts. The build zips the plugin with the repository's `LICENSE`, and stops if `package.json`,
-`package-lock.json` or `public/manifest.json` do not say VKS Terminal's version
+scripts. The build zips the plugin with the repository's `LICENSE` and `NOTICE`, and stops if
+`package.json`, `package-lock.json` or `public/manifest.json` do not say VKS Terminal's version
 ([../VERSION](../VERSION)). The zip holds no environment settings, so one build serves every VCF
 environment.
 

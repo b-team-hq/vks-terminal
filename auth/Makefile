@@ -23,6 +23,7 @@ release: check
 	rm -rf dist
 	mkdir -p dist
 	$(GO) -e VERSION=$(VERSION) -e NAME=$(NAME) -v "$(CURDIR)/../LICENSE:/LICENSE:ro,z" \
+	  -v "$(CURDIR)/../NOTICE:/NOTICE:ro,z" \
 	  -v "$(CURDIR)/dist:/dist:z" $(GO_IMAGE) sh build/package
 	podman build -q --timestamp 0 -f build/Containerfile --build-arg NAME=$(NAME) \
 	  --build-arg VERSION=$(VERSION) --build-arg ARCHIVE_SHA256=$$(cut -d' ' -f1 dist/SHA256SUMS) \

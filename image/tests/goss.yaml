@@ -7,3 +7,4 @@ gossfile:
   shell.yaml: {}
   clis.yaml: {}
   scanners.yaml: {}
+  licenses.yaml: {}

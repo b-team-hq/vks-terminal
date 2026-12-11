@@ -3,7 +3,7 @@
 A terminal for VKS clusters in the VCF Automation tenant portal. A user opens **VKS Terminal**,
 picks a cluster, and gets a shell with kubectl, helm, k9s and the cluster's other CLIs. The tools
 act as the signed-in user, through the portal session: no API token and no administrator
-kubeconfig. Apache 2.0 ([LICENSE](LICENSE)).
+kubeconfig. © Broadcom, under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
 ## Set it up
 

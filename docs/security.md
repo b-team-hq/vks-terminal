@@ -74,14 +74,25 @@ vulnerabilities that Ubuntu has patched.
 
 ## Licences and third-party code
 
-- **VKS Terminal** is under the Apache License 2.0 ([LICENSE](../LICENSE)), since 0.5.0. The plugin
-  zip and the vks-terminal-auth archive carry it.
+- **VKS Terminal** is Broadcom's, under the Apache License 2.0 ([LICENSE](../LICENSE),
+  [NOTICE](../NOTICE)). The plugin zip, the vks-terminal-auth archive and the toolbox images carry
+  both.
 - **vks-terminal-auth** uses Go's standard library only; its archive carries Go's licence, for the
   statically linked standard library.
 - **The plugin** bundles xterm.js and its fit and Unicode 11 add-ons (MIT); `3rdpartylicenses.txt`
   in the zip lists every bundled package. Its menu icon, `assets/terminal.svg`, is Clarity's
   `terminal` icon (MIT; the notice is in the file). Angular and rxjs come from the portal at run
   time; the zip carries copies only as a fallback.
-- **No Broadcom code.** Broadcom's plugin API, `@vcfa/container-hooks`, always comes from the
-  portal, so the zip holds none of Broadcom's code. Up to 0.4.0 the zip held a copy of `@vcfa/sdk`,
-  which is under Broadcom's licence.
+- **No VCF Automation SDK code.** The plugin API, `@vcfa/container-hooks`, always comes from the
+  portal, so the zip holds none of the SDK, which has its own licence. Up to 0.4.0 the zip held a
+  copy of `@vcfa/sdk`.
+- **The toolbox images** hold third-party software. `/usr/share/doc/vks-terminal/THIRD-PARTY` in
+  each image says where every part's licence is:
+
+  | Part | Licences | Where the image carries them |
+  | --- | --- | --- |
+  | The CLIs | Apache 2.0, except yq (MIT) | Each project's licence and notice files, in `/usr/share/doc/<cli>/`. [`image/licenses/update`](../image/licenses/update) takes them from each project's source at the version the image carries; CI checks them, and the build stops at a CLI without them. |
+  | The Ubuntu packages | GPL, LGPL, BSD, MIT and others | Each package's `copyright` file, in `/usr/share/doc/<package>/`, which Canonical's slice definitions always include. The source of each is in Ubuntu's archive, by the source package and version in its dpkg record. |
+
+  The CLIs are their projects' release binaries. Like those releases, the image carries each
+  project's licence and notices, not those of the Go modules each binary is built from.

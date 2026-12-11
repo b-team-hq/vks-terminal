@@ -65,15 +65,15 @@ The catalog also offers Istio 1.28; istioctl 1.30 is two minor versions newer th
 | Layer | Contents | Same in every image |
 | --- | --- | --- |
 | Operating system | Chiselled Ubuntu 24.04 ([below](#chiselled-ubuntu)), about 48 MB | Yes |
-| Toolbox files | `toolbox-start`, `toolbox-info`, the login shell's setup, and in `/usr/local/share/vks-terminal` the CLI sets the image was built from | Yes |
-| Shared CLIs | argocd, cilium, cmctl, helm, hubble, imgpkg, istioctl, k9s, kctrl, velero, yq | Yes |
-| vks-terminal-auth | `/usr/local/bin/vks-terminal-auth`, and its licences in `/usr/share/doc/vks-terminal-auth` (two layers) | Yes |
-| CLIs for one Kubernetes version | antctl, calicoctl, kubectl | No |
+| Toolbox files | `toolbox-start`, `toolbox-info`, the login shell's setup, `/usr/share/doc/vks-terminal/THIRD-PARTY`, and in `/usr/local/share/vks-terminal` the CLI sets the image was built from | Yes |
+| Shared CLIs | argocd, cilium, cmctl, helm, hubble, imgpkg, istioctl, k9s, kctrl, velero, yq, each with its licence in `/usr/share/doc/<cli>` | Yes |
+| vks-terminal-auth | `/usr/local/bin/vks-terminal-auth`, and VKS Terminal's licence and notice and Go's licence in `/usr/share/doc/vks-terminal` (two layers) | Yes |
+| CLIs for one Kubernetes version | antctl, calicoctl, kubectl, each with its licence | No |
 
 An image is about 1.4 GB unpacked; all but about 200 MB of it is in the shared layers, so a
 registry or a node that has one image stores the others' shared part only once. The build copies
-vks-terminal-auth and its licences from the vks-terminal-auth image of the same version: built from
-`auth/` first, or in a release the image the release has just published, by digest.
+vks-terminal-auth and the licence files from the vks-terminal-auth image of the same version:
+built from `auth/` first, or in a release the image the release has just published, by digest.
 
 ## Chiselled Ubuntu
 

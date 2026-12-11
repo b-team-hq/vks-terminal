@@ -16,7 +16,7 @@ ARG UBUNTU=docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a
 # published, by digest.
 ARG AUTH_IMAGE
 
-# vks-terminal-auth, the pod's credential helper, and its licences.
+# vks-terminal-auth, the pod's credential helper, with VKS Terminal's licence and notice.
 FROM ${AUTH_IMAGE} AS auth
 
 # The operating system: a root filesystem (/rootfs) cut from Ubuntu 24.04 packages with Canonical's
@@ -106,6 +106,15 @@ RUN for f in /out/*/usr/local/bin/*; do \
       v=$(aqua -c "/build/clis/$set/aqua.yaml" which --version "${f##*/}") || exit 1; \
       echo "${v#v}" > "$dir/${f##*/}"; \
     done
+# Each CLI's licence and notice files, which licenses/update takes from the CLI's project at the
+# version the sets name: /out/SET/usr/share/doc/CLI/. The build stops at a CLI that has none.
+COPY licenses/ /build/licenses/
+RUN for f in /out/*/usr/local/bin/*; do \
+      cli=${f##*/}; doc=${f%/usr/local/bin/*}/usr/share/doc; \
+      [ -n "$(ls "/build/licenses/$cli" 2>/dev/null)" ] \
+        || { echo "licenses/$cli: no licence files for $cli; run licenses/update" >&2; exit 1; }; \
+      mkdir -p "$doc" && cp -R "/build/licenses/$cli" "$doc/" && chmod -R u=rw,go=r,a+X "$doc/$cli" || exit 1; \
+    done
 
 # The image. It runs as user toolbox (1000) and works with a read-only root filesystem: the pod mounts
 # writable volumes at /var/lib/vks-terminal, /home/toolbox and /tmp, and its settings at
@@ -115,7 +124,9 @@ COPY --from=os /rootfs/ /
 COPY --from=overlay /out/ /
 COPY --from=clis /out/all/ /
 COPY --from=auth /vks-terminal-auth /usr/local/bin/vks-terminal-auth
-COPY --from=auth /licenses/ /usr/share/doc/vks-terminal-auth/
+# VKS Terminal's licence and notice, and Go's licence, from the vks-terminal-auth archive. The
+# overlay's /usr/share/doc/vks-terminal/THIRD-PARTY says where every part's licence is.
+COPY --from=auth /licenses/ /usr/share/doc/vks-terminal/
 # KUBERNETES names a set in clis/; the copy fails if it is empty or names none.
 ARG KUBERNETES
 COPY --from=clis /out/${KUBERNETES}/usr/ /usr/

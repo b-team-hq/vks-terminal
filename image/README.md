@@ -45,6 +45,7 @@ from inside:
 | Tests | Check |
 | --- | --- |
 | [`tests/clis.yaml`](tests/clis.yaml) | Every CLI runs, and kubectl is the tag's version |
+| [`tests/licenses.yaml`](tests/licenses.yaml) | VKS Terminal's licence and notice, every CLI's licence, and the Ubuntu packages' copyright files |
 | [`tests/scanners.yaml`](tests/scanners.yaml) | The dpkg records scanners read |
 | [`tests/shell.yaml`](tests/shell.yaml) | What a user's shell needs and shows: the login shell's first lines, `toolbox-info`, bash completion, and the commands the page's shell command uses |
 | [`tests/start.yaml`](tests/start.yaml) | What `toolbox-start` leaves: the CA bundle, kubectl's context, the environment, and that the image is for its tag's Kubernetes version |
@@ -85,7 +86,14 @@ CLI says which version line it follows ([which versions](../docs/toolbox.md#whic
    aqua -c clis/1.36/aqua.yaml update-checksum --prune
    ```
 
-4. Review the diff of the `aqua.yaml` and `aqua-checksums.json` files, then `make` and
+4. Take the licence files of the versions the sets now name, which the image carries next to each
+   CLI. CI checks them; the build stops at a CLI that has none.
+
+   ```bash
+   licenses/update
+   ```
+
+5. Review the diff of the `aqua.yaml`, `aqua-checksums.json` and `licenses/` files, then `make` and
    `make test`.
 
 When a new VKS catalog moves a version line, update its name and date in three places: the header
@@ -98,7 +106,8 @@ of `clis/all/aqua.yaml`, [which versions](../docs/toolbox.md#which-versions), an
 2. In `clis/1.38/aqua.yaml`, set the versions of kubectl, antctl and calicoctl for that Kubernetes
    version ([which versions](../docs/toolbox.md#which-versions)).
 3. Write its checksums: `aqua -c clis/1.38/aqua.yaml update-checksum --prune`.
-4. `make 1.38` and `make test-1.38`.
+4. Take the licence files of its versions: `licenses/update`.
+5. `make 1.38` and `make test-1.38`.
 
 `make`, CI and releases build an image for every set in `clis/`.
 
@@ -108,8 +117,9 @@ of `clis/all/aqua.yaml`, [which versions](../docs/toolbox.md#which-versions), an
 | --- | --- |
 | [`clis/`](clis/) | The CLI sets, each an `aqua.yaml` and its `aqua-checksums.json`. `aqua-registry.yaml` defines antctl and kctrl, which aqua's standard registry lacks; `aqua-policy.yaml` lets aqua use it. |
 | [`Containerfile`](Containerfile) | The image, stage by stage |
+| [`licenses/`](licenses/) | Each CLI's licence and notice files, and [`update`](licenses/update), which takes them from each CLI's project at the version the sets name (`update --check` compares only) |
 | [`Makefile`](Makefile) | Builds vks-terminal-auth, then the images; tests the images |
 | [`os/dpkg-status`](os/dpkg-status) | Writes the dpkg records scanners read ([scanning](../docs/security.md#scanning-the-image)) |
 | [`os/slices/`](os/slices/) | The Chisel slices for bash-completion and dtach |
-| [`overlay/`](overlay/) | Files the image carries as they are: `toolbox-start`, `toolbox-info` and the login shell's setup |
+| [`overlay/`](overlay/) | Files the image carries as they are: `toolbox-start`, `toolbox-info`, the login shell's setup, and `THIRD-PARTY`, which says where every part's licence is |
 | [`tests/`](tests/) | The goss tests, the pod's settings for them, and `run`, which tests one image |

@@ -27,7 +27,7 @@ make         # make check, then vks-terminal-auth for ../VERSION
 | Output | What it is |
 | --- | --- |
 | `dist/SHA256SUMS` | The archive's SHA-256 |
-| `dist/vks-terminal-auth_<version>_linux_amd64.tar.gz` | The static binary, `../LICENSE` and Go's licence |
+| `dist/vks-terminal-auth_<version>_linux_amd64.tar.gz` | The static binary, `../LICENSE`, `../NOTICE` and Go's licence |
 | Image `vks-terminal-auth:<version>` | `FROM scratch`: the archive unpacked, labelled with its SHA-256 |
 
 The build is reproducible: the same source and Go image give the same binary, archive and image.
