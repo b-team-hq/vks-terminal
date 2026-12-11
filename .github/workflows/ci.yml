@@ -123,6 +123,13 @@ jobs:
     env:
       KUBERNETES: ${{ matrix.kubernetes }}
     steps:
+      # The build stores every CLI set twice over (aqua's downloads and its copies) and needs more
+      # room than a runner has free, so it removes preinstalled SDKs this job never uses.
+      - name: Make room on the runner
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
