@@ -235,6 +235,9 @@ export class TerminalViewComponent implements AfterViewInit, OnDestroy {
           this.state.set('connected');
           this.status.set('');
           this.term.focus();
+          // The terminal may have changed size while this connection opened, which resized()
+          // does not pass on before a connection is open: check its size now.
+          this.resized();
         }
       },
       close: (info) => {
@@ -258,7 +261,8 @@ export class TerminalViewComponent implements AfterViewInit, OnDestroy {
   /**
    * The terminal changed size. The size of a connected shell cannot be changed in a vSphere Pod
    * (see ExecSession), so once the size settles the page connects again at the new size, back to
-   * the same shell, which redraws.
+   * the same shell, which redraws. A connection still opening is left alone; its open checks the
+   * size again.
    */
   private resized(): void {
     clearTimeout(this.resizeTimer);
