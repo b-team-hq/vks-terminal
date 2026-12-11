@@ -36,28 +36,36 @@ in the vSphere Namespace can reach another user's pod with kubectl, and what it 
 `assets/config.json` holds the CA certificate and, if given, VCF Automation's address for pods. The
 plugin's files are served only to signed-in users of the organizations it is published to.
 
-That CA is what toolbox pods trust VCF Automation by. `install-plugin` takes it from `--ca`, or
-from the chain VCF Automation sends: at once when the installing machine already trusts that
-chain, otherwise only after the administrator has seen the root CA's name and SHA-256 fingerprint
-and answered yes. Without `--ca`, the check is the administrator's: a machine between them and VCF
-Automation at that moment could offer its own CA. Pass `--ca` where that matters.
+That CA is what toolbox pods trust VCF Automation by. [The installers](#the-installers) say where
+it comes from.
 
-## The add-on's installer
+## The installers
 
-`install-addon` signs in as a vSphere administrator, to vCenter and to the Supervisor. It reads the
-password without echo, or from `VSPHERE_PASSWORD`, and gives it to curl through a process
-substitution, never on a command line. It ends its vCenter session when it exits.
+`install-plugin` and `install-addon` sign in as administrators, with a VCF Automation provider API
+token and a vSphere password. Each reads its secret without echo, or from `VCFA_PROVIDER_TOKEN` or
+`VSPHERE_PASSWORD`, which it removes from its environment at once, and gives it to curl through a
+pipe: never on a command line or in a file. A session token from a reply reaches curl only if it
+has nothing but a token's characters. `install-addon` ends its vCenter session when it exits. Both
+ask before they change anything, and `--yes` answers those questions.
 
-It trusts vCenter and the Supervisor by the machine's CAs, by `--ca`, or by the root CA in
-vCenter's own CA list (`/certs/download.zip`). That last one it uses at once when the machine
-already trusts vCenter; otherwise only after the administrator has seen the CA's name and SHA-256
-fingerprint and answered yes, which `--yes` does not answer. As with `install-plugin`, pass `--ca`
-where a machine in the middle matters.
+With `--ca`, a script trusts that CA only. Without it:
 
-The Supervisor Service it installs is not signed, so vCenter installs it only as unverified, after
-the administrator has said yes. What it applies on the Supervisor is the release's
-`supervisor-service.yaml`, checked against the release's `SHA256SUMS`: the catalog's registration
-and one AddonInstall, and no container images.
+- `install-plugin` takes the root CA VCF Automation sends, which toolbox pods then trust too. If VCF
+  Automation sends none and the machine trusts its certificate, that is taken for a public CA, and
+  pods get none.
+- `install-addon` trusts vCenter by the machine's CAs, or else by the root CA in vCenter's own CA
+  list (`/certs/download.zip`). It trusts the Supervisor by the CA in that list that signs it, read
+  once vCenter is trusted.
+
+A CA that a server offers for itself is used only after the administrator has seen its name and
+SHA-256 fingerprint and answered yes, which `--yes` does not answer. A machine between them and the
+server at that moment could offer its own CA, so that check is the administrator's: pass `--ca`
+where that matters.
+
+The Supervisor Service `install-addon` installs is not signed, so vCenter installs it only as
+unverified. What it applies on the Supervisor is the release's `supervisor-service.yaml`, checked
+against the release's `SHA256SUMS`: the catalog's registration and one AddonInstall, and no
+container images.
 
 ## What runs in the pod
 

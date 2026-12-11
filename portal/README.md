@@ -28,15 +28,17 @@ zip, such as [one you built](#build-the-plugin).
    ```
 
    Or download `install-plugin` first, read it, and run `bash install-plugin`. It asks for VCF
-   Automation's address, your provider API token, and the organizations to publish to (Enter for
-   every one). Options answer in advance, after `bash -s --` when piped:
+   Automation's address, your provider API token and the organizations to publish to (Enter for
+   every one), and before it changes anything. Options answer in advance, after `bash -s --` when
+   piped:
    - `--vcfa https://vcfa.example.com` for the address, and `VCFA_PROVIDER_TOKEN` for the token.
    - `--org my-org` (repeatable) or `--all-orgs` for the organizations.
    - `--ca my-ca.pem` to give the CA that VCF Automation's certificate is signed by. Without it,
-     the script takes the root CA that VCF Automation sends: at once if this machine trusts VCF
-     Automation, otherwise after showing the CA's name and SHA-256 fingerprint and asking. Check
-     the fingerprint against the CA your browser shows for VCF Automation. A run that cannot ask,
-     outside a terminal, needs `--ca`. The script trusts the CA, and toolbox pods install it.
+     the script shows the root CA that VCF Automation sends, with its SHA-256 fingerprint, and
+     asks: check the fingerprint against the CA your browser shows for VCF Automation. The script
+     trusts the CA, and toolbox pods install it.
+   - `--yes` to answer yes to the other questions. A run outside a terminal needs `--ca` and
+     `--yes`.
    - `--pod-vcfa URL` if toolbox pods reach VCF Automation at another address than browsers do.
    - A zip, as the last argument, to install that instead of the release's.
 2. Reload the tenant portal. **VKS Terminal** is at the top of Build & Deploy > Services.

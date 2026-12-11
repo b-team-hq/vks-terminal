@@ -1,360 +1,349 @@
 #!/bin/bash
 # install-addon: put VKS Terminal's add-on on a Supervisor, as a vSphere administrator, one of two
-# ways. A Supervisor has one way or the other, never both:
+# ways. A Supervisor has one or the other, never both:
+#   --every-cluster  (the default) the VKS Terminal Supervisor Service, which turns the add-on on
+#                    for every VKS cluster, except one labelled vks-terminal=disabled
+#   --per-namespace  the add-on's registration only; each vSphere Namespace then turns it on for
+#                    its clusters labelled vks-terminal=enabled, with an AddonInstall (--enable)
+# It reads the Supervisor first, and changes nothing if the Supervisor has the other way. It asks
+# before it changes anything, and for whatever it is not given.
 #
-#   --every-cluster   the quickstart: the VKS Terminal Supervisor Service, which turns the add-on on
-#                     for every VKS cluster in every vSphere Namespace, except a cluster labelled
-#                     vks-terminal=disabled. It is not signed, so vCenter installs it only once it is
-#                     accepted as unverified; the script asks first.
-#   --per-namespace   the add-on's registration only. Each vSphere Namespace then turns the add-on on
-#                     with an AddonInstall of its own (--enable adds one), for its clusters labelled
-#                     vks-terminal=enabled.
+# Needs bash 3.2 or later, curl, jq, openssl and unzip. It talks to vCenter, to the Supervisor, and
+# to GitHub only to download this release's files. The password is read without echo, or from
+# VSPHERE_PASSWORD, and reaches curl through a pipe: never a command line, never a file.
 #
-# Before it changes anything, it looks at what the Supervisor has. If the Supervisor has the other
-# way, it stops and changes nothing; --remove takes either way off, --status only looks.
-#
-# Runs on macOS (bash 3.2) or Linux with curl, jq, openssl and unzip. It talks to vCenter's API and
-# to the Supervisor's Kubernetes API with one vSphere login (the password is asked for without echo
-# and kept in memory only), and to GitHub only to download a release's files.
-#
-# A release's copy also runs piped from curl, as the quickstart shows, with no options: it asks for
-# vCenter's address and installs the add-on for every cluster, asking before it changes anything.
-#   curl -fsSL .../releases/latest/download/install-addon | bash
-# Its questions therefore read the terminal (/dev/tty), not stdin, and everything is in main, run
-# on the last line, so that a download cut short runs nothing.
+# Piped from curl (curl -fsSL .../releases/latest/download/install-addon | bash), it asks on the
+# terminal, not stdin; and it all runs from main, on the last line, so a cut-short download runs
+# nothing.
 main() {
 set -euo pipefail
-
-# The version of the GitHub release this copy came with; the release sets it. A copy from the
-# repository has none and uses the repository's VERSION.
+# The release sets this to its version (release.yml); a copy from the repository reads ../VERSION.
 release_version=
-releases=https://github.com/b-team-hq/vks-terminal/releases/download
+me=install-addon
 
 usage() {
   cat <<'EOF'
 usage: install-addon [options] [--every-cluster]
        install-addon [options] --per-namespace [--enable NAMESPACE]...
-       install-addon [options] --status
-       install-addon [options] --remove
+       install-addon [options] --status | --remove
 
-With no options, it asks for vCenter's address, user and password, and installs the add-on for every
-cluster (--every-cluster), asking before it changes anything.
-
-  --every-cluster       install or upgrade the VKS Terminal Supervisor Service: the add-on on every
-                        VKS cluster, except a cluster labelled vks-terminal=disabled (the default)
-  --per-namespace       register the add-on only; vSphere Namespaces turn it on themselves
-  --enable NAMESPACE    with --per-namespace, also turn it on in this vSphere Namespace (repeatable),
-                        for its clusters labelled vks-terminal=enabled
-  --status              show which way the Supervisor has; change nothing
-  --remove              take whichever way the Supervisor has off it (asks first)
+  --every-cluster       the VKS Terminal Supervisor Service: the add-on on every VKS cluster,
+                        except one labelled vks-terminal=disabled (the default)
+  --per-namespace       the add-on's registration only: vSphere Namespaces turn it on
+  --enable NAMESPACE    with --per-namespace, turn it on in this vSphere Namespace, for its
+                        clusters labelled vks-terminal=enabled (repeatable)
+  --status              show which way each Supervisor has
+  --remove              take whichever way the Supervisor has off it
 
   --vcenter HOST        vCenter, e.g. vcenter.example.com (default: asked)
+  --user USER           vSphere user (default: VSPHERE_USER, or asked); the password is
+                        VSPHERE_PASSWORD, or asked
   --supervisor NAME     the Supervisor, if vCenter has more than one (default: asked)
-  --user USER           vSphere user, e.g. administrator@vsphere.local (default: asked)
-  --ca FILE             PEM CA certificate(s) that sign vCenter's and the Supervisor's certificates.
-                        Without it, the script takes vCenter's root CA from vCenter's own CA list: at
-                        once if this machine trusts vCenter, otherwise after showing its fingerprint
-                        and asking
-  --resolve HOST:443:IP pass to curl, for a machine that cannot resolve a name
-  --yes                 do not ask before installing, accepting as unverified, or removing
-  --files DIR           take supervisor-service.yaml or addonrepository.yaml from DIR (default: this
-                        version's, downloaded from its GitHub release and checked against its SHA256SUMS)
-
-The password is asked for without echo; or set VSPHERE_PASSWORD (and VSPHERE_USER).
+  --ca FILE             the PEM CA that signs vCenter's certificate (default: this machine's CAs,
+                        or vCenter's own root CA once you have checked its fingerprint)
+  --resolve HOST:443:IP passed to curl, for a name this machine cannot resolve
+  --files DIR           supervisor-service.yaml or addonrepository.yaml from DIR (default: this
+                        release's, checked against its SHA256SUMS)
+  --yes                 answer yes to every question, except whether to trust a CA
 EOF
 }
-die() { echo "install-addon: $*" >&2; exit 1; }
-info() { echo "==> $*" >&2; }
-sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-# Whether there is a terminal to ask: stdin is the script itself when it is piped from curl.
-terminal() { { : </dev/tty; } 2>/dev/null; }
-# ask QUESTION: yes or no, on the terminal; --yes answers yes.
-ask() {
-  [ -z "$yes" ] || return 0
-  terminal || die "$1 Answer in a terminal, or pass --yes."
-  printf '%s [y/N] ' "$1" >&2
-  local answer
-  IFS= read -r answer </dev/tty
-  case $answer in [Yy] | [Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
-}
 
-vc=; supervisor=; user=${VSPHERE_USER:-}; ca=; files=; mode=; yes=
+# --- Common to install-addon and install-plugin: CI checks that both copies are the same ---------
+die() { echo "$me: $*" >&2; exit 1; }
+info() { echo "==> $*" >&2; }
+semver='^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$'
+version=$release_version
+if [ -z "$version" ] && [ -f "$0" ]; then version=$(cat "$(dirname "$0")/../VERSION" 2>/dev/null) || true; fi
+[ -z "$version" ] || [[ $version =~ $semver ]] || die "unexpected version $version"
+# Questions read the terminal: stdin is this script when it is piped from curl.
+terminal() { { : </dev/tty; } 2>/dev/null; }
+# ask_for PROMPT INSTEAD [-s]: an answer typed on the terminal (-s: hidden). INSTEAD says what a run
+# without a terminal needs instead.
+ask_for() {
+  local a
+  terminal || die "$2, or run this in a terminal"
+  printf '%s: ' "$1" >&2
+  if [ "${3:-}" = -s ]; then IFS= read -rs a </dev/tty; echo >&2; else IFS= read -r a </dev/tty; fi
+  printf '%s' "$a"
+}
+# confirm QUESTION: whether the answer typed on the terminal is yes
+confirm() {
+  local a
+  terminal || die "$1 Answer in a terminal."
+  printf '%s [y/N] ' "$1" >&2
+  IFS= read -r a </dev/tty
+  case $a in [Yy] | [Yy][Ee][Ss]) ;; *) return 1 ;; esac
+}
+# ask QUESTION: confirm, unless --yes
+ask() { [ -n "$yes" ] && return 0; terminal || die "$1 Answer in a terminal, or pass --yes."; confirm "$1"; }
+# fetch FILE: FILE from this version's GitHub release, in $work, checked against its SHA256SUMS
+fetch() {
+  local f want
+  info "Downloading $1 from VKS Terminal $version's GitHub release"
+  for f in "$1" SHA256SUMS; do
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o "$work/$f" \
+      "https://github.com/b-team-hq/vks-terminal/releases/download/v$version/$f" ||
+      die "could not download $f from VKS Terminal $version's GitHub release"
+  done
+  want=$(awk -v f="$1" '$2 == f || $2 == "*" f {print $1}' "$work/SHA256SUMS")
+  if [ -z "$want" ] || [ "$want" != "$(sha256 "$work/$1")" ]; then die "$1 does not match the release's SHA256SUMS"; fi
+}
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+# verifies URL [CURL_ARGS]: whether URL's certificate verifies
+verifies() { local u=$1; shift; curl -s -o /dev/null --max-time 30 "${curlopts[@]}" "$@" "$u"; }
+# chain HOST PORT: the certificates HOST:PORT sends, in $work/chain.pem and one by one in
+# $work/chain/; its own in $work/leaf.pem
+chain() {
+  local connect=$1:$2 r sni=()
+  for r in "${resolves[@]+"${resolves[@]}"}"; do
+    case $r in "$1:$2:"*) connect=${r#"$1:$2:"}:$2 ;; esac
+  done
+  [[ $1 =~ ^[0-9.]+$ ]] || sni=(-servername "$1")
+  # s_client fails when it cannot connect: the check below says so, where set -e would not.
+  { openssl s_client -connect "$connect" "${sni[@]+"${sni[@]}"}" -showcerts </dev/null 2>/dev/null || true; } |
+    awk '/-----BEGIN CERTIFICATE-----/ {p = 1} p {print} /-----END CERTIFICATE-----/ {p = 0}' > "$work/chain.pem"
+  openssl x509 -in "$work/chain.pem" -out "$work/leaf.pem" 2>/dev/null || die "could not connect to $1:$2, or read its certificate"
+  split_pem "$work/chain.pem" "$work/chain"
+}
+# split_pem FILE DIR: each certificate in FILE, as DIR/1.pem, DIR/2.pem, ...
+split_pem() {
+  rm -rf "$2"
+  mkdir "$2"
+  awk -v d="$2" '/-----BEGIN CERTIFICATE-----/ {n++; f = d "/" n ".pem"} f {print > f} /-----END CERTIFICATE-----/ {close(f); f = ""}' "$1"
+}
+# signer DIR: the root CA in DIR (a certificate a file) that, alone, signs $work/leaf.pem through
+# $work/chain.pem. -CApath to the empty $work/none keeps OpenSSL's default CA folder out of it.
+signer() {
+  local f
+  for f in "$1"/*.pem; do
+    if openssl verify -CAfile "$f" -CApath "$work/none" -untrusted "$work/chain.pem" "$work/leaf.pem" >/dev/null 2>&1; then
+      echo "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+# trust CERT CA WHAT HOST QUESTION: copy the certificate in CERT to CA, once the answer to QUESTION,
+# asked with its name and SHA-256 fingerprint, is yes. What is shown is what is trusted.
+trust() {
+  local s fp
+  openssl x509 -in "$1" -out "$2"
+  s=$(openssl x509 -in "$2" -noout -subject | sed 's/^subject= *//' | tr -d '[:cntrl:]')
+  fp=$(openssl x509 -in "$2" -noout -fingerprint -sha256 | sed 's/^[^=]*=//')
+  terminal || die "$3's root CA is $s, SHA-256 fingerprint $fp. Once you have checked that, pass the CA with --ca FILE, or answer in a terminal."
+  printf '%s\n' "$3's certificate is signed by this root CA:" "  $s" "  SHA-256 fingerprint $fp" \
+    "Check the fingerprint against the CA your browser shows for $4, or ask whoever runs your CA." >&2
+  confirm "$5" || die "CA not trusted: pass it with --ca FILE"
+}
+# token_ok TOKEN: whether a token from a reply is safe to put in curl's config
+token_ok() { [[ $1 =~ ^[A-Za-z0-9._~+/=-]+$ ]]; }
+# http METHOD URL [CURL_ARGS]: the reply's body in $work/body and headers in $work/headers, its HTTP
+# status in $code (000 for no reply, with curl's error as the body)
+http() {
+  local m=$1 u=$2; shift 2
+  code=$(curl -sS --max-time 300 "${curlopts[@]}" -X "$m" -o "$work/body" -D "$work/headers" -w '%{http_code}' "$@" "$u" \
+    2> "$work/error") || { code=000; cp "$work/error" "$work/body"; }
+}
+# reply WHAT: print a 2xx reply's body. Otherwise say why, and return 2 for a 404 (silently, when
+# missing_ok is set) or 1.
+reply() {
+  case $code in
+    2??) cat "$work/body"; return 0 ;;
+    404) [ -n "${missing_ok:-}" ] || echo "$me: $1: not found" >&2; return 2 ;;
+  esac
+  echo "$me: $1: HTTP $code $( { jq -r '.messages[0].default_message // .message // .error_description // .error_type // .error // empty' \
+    "$work/body" 2>/dev/null || cat "$work/body"; } | head -c 300 | tr -d '[:cntrl:]')" >&2
+  return 1
+}
+# poll TRIES SECONDS COMMAND...: run COMMAND until it succeeds, at most TRIES times
+poll() { local n=$1 s=$2; shift 2; until "$@"; do n=$((n - 1)); [ "$n" -gt 0 ] || return 1; sleep "$s"; done; }
+# --- End of the common part ---------------------------------------------------------------------
+
+# --- Options -------------------------------------------------------------------------------------
+vcenter=; supervisor=; user=${VSPHERE_USER:-}; password=${VSPHERE_PASSWORD:-}; ca=; files=; mode=; yes=
+unset VSPHERE_PASSWORD   # nothing this runs needs it
 enables=(); resolves=(); curlopts=(--proto '=https')
-val() { if [ "$2" = - ] || [ -z "$2" ]; then die "$1 needs a value"; fi; }
-set_mode() { [ -z "$mode" ] || [ "$mode" = "$1" ] || die "one of --every-cluster, --per-namespace, --status, --remove"; mode=$1; }
+need() { if [ -z "$2" ] || [ "$2" = - ]; then die "$1 needs a value"; fi; }
+way() { [ -z "$mode" ] || [ "$mode" = "$1" ] || die "one of --every-cluster, --per-namespace, --status, --remove"; mode=$1; }
 while [ $# -gt 0 ]; do
-  case "$1" in
-    --vcenter) val "$1" "${2:-}"; vc=${2#https://}; vc=${vc%/}; shift ;;
-    --supervisor) val "$1" "${2:-}"; supervisor=$2; shift ;;
-    --user) val "$1" "${2:-}"; user=$2; shift ;;
-    --ca) val "$1" "${2:-}"; ca=$2; shift ;;
-    --resolve) val "$1" "${2:-}"; curlopts+=(--resolve "$2"); resolves+=("$2"); shift ;;
-    --files) val "$1" "${2:-}"; files=${2%/}; shift ;;
-    --enable) val "$1" "${2:-}"; enables+=("$2"); shift ;;
-    --every-cluster) set_mode every-cluster ;;
-    --per-namespace) set_mode per-namespace ;;
-    --status) set_mode status ;;
-    --remove) set_mode remove ;;
+  case $1 in
+    --vcenter) need "$1" "${2:-}"; vcenter=$2; shift ;;
+    --supervisor) need "$1" "${2:-}"; supervisor=$2; shift ;;
+    --user) need "$1" "${2:-}"; user=$2; shift ;;
+    --ca) need "$1" "${2:-}"; ca=$2; shift ;;
+    --resolve) need "$1" "${2:-}"; curlopts+=(--resolve "$2"); resolves+=("$2"); shift ;;
+    --files) need "$1" "${2:-}"; files=${2%/}; shift ;;
+    --enable) need "$1" "${2:-}"; enables+=("$2"); shift ;;
+    --every-cluster | --per-namespace | --status | --remove) way "${1#--}" ;;
     --yes) yes=1 ;;
-    -h|--help) usage; exit 0 ;;
+    -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
   shift
 done
 for c in curl jq openssl unzip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
-# What is not given is asked, so that the quickstart's command has nothing to fill in.
-if [ -z "$vc" ]; then
-  terminal || die "pass --vcenter HOST, or run this in a terminal"
-  printf "vCenter's address (e.g. vcenter.example.com): " >&2
-  IFS= read -r vc </dev/tty
-  vc=$(printf '%s' "$vc" | tr -d '[:space:]'); vc=${vc#https://}; vc=${vc%/}
-fi
-[[ $vc =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "vCenter's address must be a host name, e.g. vcenter.example.com"
+[ -n "$vcenter" ] || vcenter=$(ask_for "vCenter's address (e.g. vcenter.example.com)" "pass --vcenter HOST")
+vcenter=$(printf '%s' "$vcenter" | tr -d '[:space:]'); vcenter=${vcenter#https://}; vcenter=${vcenter%/}
+[[ $vcenter =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "vCenter's address must be a host name, e.g. vcenter.example.com"
 if [ -z "$mode" ]; then
   mode=every-cluster
   [ ${#enables[@]} -gt 0 ] || info "Installing the add-on for every cluster, the quickstart's way (--per-namespace is the other way; --help lists every option)"
 fi
 [ ${#enables[@]} -eq 0 ] || [ "$mode" = per-namespace ] || die "--enable goes with --per-namespace"
-for n in "${enables[@]+"${enables[@]}"}"; do
-  [[ $n =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "not a vSphere Namespace name: $n"
+for ns in "${enables[@]+"${enables[@]}"}"; do
+  [[ $ns =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "not a vSphere Namespace name: $ns"
 done
-if [ -n "$user" ] && ! [[ $user =~ ^[^\"\\:[:space:]]+$ ]]; then die "unexpected characters in the user name"; fi
-if [ -n "$ca" ]; then
-  if ! [ -r "$ca" ] || ! grep -q 'BEGIN CERTIFICATE' "$ca"; then die "--ca $ca is not a PEM certificate file"; fi
-fi
+if [ -n "$ca" ] && ! grep -qs 'BEGIN CERTIFICATE' "$ca"; then die "--ca $ca is not a PEM certificate file"; fi
+[ -n "$user" ] || user=$(ask_for "vSphere user (e.g. administrator@vsphere.local)" "pass --user USER")
+[[ $user =~ ^[^:[:space:][:cntrl:]]+$ ]] || die "unexpected characters in the user name"
+
 work=$(mktemp -d)
+mkdir "$work/none"   # an empty CA folder: with it as --capath, curl trusts the --cacert CA only
 vc_session=
 cleanup() {
-  if [ -n "$vc_session" ]; then
+  if [ -n "$vc_session" ]; then   # end the vCenter session
     curl -s -o /dev/null --max-time 30 "${curlopts[@]}" "${vc_ca[@]+"${vc_ca[@]}"}" -X DELETE \
-      -K <(printf 'header = "vmware-api-session-id: %s"\n' "$vc_session") "https://$vc/api/session" || true
+      -K <(auth vc) "https://$vcenter/api/session" || true
   fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-# --- The file this way installs: --files DIR, or this version's from its GitHub release ------------
-# This copy's release: the release sets it; a copy from the repository uses the repository's VERSION.
-version=$release_version
-if [ -z "$version" ] && [ -f "$0" ]; then version=$(cat "$(dirname "$0")/../VERSION" 2>/dev/null) || true; fi
-file=
-case $mode in
-  every-cluster) file='supervisor-service.yaml' ;;
-  per-namespace) file='addonrepository.yaml' ;;
-esac
-if [ -n "$file" ]; then
-  if [ -n "$files" ]; then
-    [ -r "$files/$file" ] || die "cannot read $files/$file"
-    cp "$files/$file" "$work/$file"
-  else
-    v=$version
-    [ -n "$v" ] || die "which release? (pass --files DIR, or use the install-addon of a GitHub release)"
-    info "Downloading $file from VKS Terminal $v's GitHub release"
-    for f in "$file" SHA256SUMS; do
-      curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o "$work/$f" "$releases/v$v/$f" ||
-        die "could not download $f from $releases/v$v"
-    done
-    want=$(awk -v f="$file" '$2 == f || $2 == "*" f {print $1}' "$work/SHA256SUMS")
-    if [ -z "$want" ] || [ "$want" != "$(sha256 "$work/$file")" ]; then die "$file does not match the release's SHA256SUMS"; fi
-  fi
+# --- The file to install: from --files DIR, or this release's -----------------------------------
+case $mode in every-cluster) file='supervisor-service.yaml' ;; per-namespace) file='addonrepository.yaml' ;; *) file='' ;; esac
+if [ -n "$file" ] && [ -n "$files" ]; then
+  cp "$files/$file" "$work/$file" 2>/dev/null || die "cannot read $files/$file"
+elif [ -n "$file" ]; then
+  [ -n "$version" ] || die "which release? Use the install-addon of a GitHub release, or pass --files DIR"
+  fetch "$file"
 fi
 
-# --- Certificates ----------------------------------------------------------------------------------
-# trusted URL [CURL_ARGS]: whether URL's certificate verifies
-trusted() { local u=$1; shift; curl -s -o /dev/null --max-time 30 "${curlopts[@]}" "$@" "$u"; }
-# chain HOST PORT: the certificates HOST:PORT sends, in $work/chain.pem; the first in $work/leaf.pem
-chain() {
-  local host=$1 port=$2 connect=$1:$2 r sni=()
-  for r in "${resolves[@]+"${resolves[@]}"}"; do
-    case $r in "$host:$port:"*) connect=${r#"$host:$port:"}:$port ;; esac
-  done
-  [[ $host =~ ^[0-9.]+$ ]] || sni=(-servername "$host")
-  # s_client fails when it cannot connect: the check below says so, rather than set -e silently.
-  { openssl s_client -connect "$connect" "${sni[@]+"${sni[@]}"}" -showcerts </dev/null 2>/dev/null || true; } |
-    awk '/-----BEGIN CERTIFICATE-----/ {p = 1} p {print} /-----END CERTIFICATE-----/ {p = 0}' > "$work/chain.pem"
-  openssl x509 -in "$work/chain.pem" -out "$work/leaf.pem" 2>/dev/null ||
-    die "could not connect to $host:$port, or read its certificate"
+# --- Trust: --ca, this machine's CAs, or the root CA in vCenter's own CA list ----------------------
+# roots [CURL_ARGS]: vCenter's CA list (certs/download.zip, which needs no login), one certificate a
+# file, in $work/roots
+roots() {
+  rm -rf "$work/zip"
+  curl -fsS --max-time 60 --max-filesize 1000000 "${curlopts[@]}" "$@" -o "$work/certs.zip" "https://$vcenter/certs/download.zip" ||
+    die "could not download vCenter's CA list (https://$vcenter/certs/download.zip)"
+  unzip -q -o -j "$work/certs.zip" 'certs/lin/*.0' -d "$work/zip" 2>/dev/null || die "vCenter's CA list has no CA certificates"
+  cat "$work"/zip/*.0 > "$work/roots.pem"
+  split_pem "$work/roots.pem" "$work/roots"
 }
-# vcenter_roots CURL_ARGS: vCenter's trusted root CAs (its /certs/download.zip, which needs no login)
-# in $work/roots
-vcenter_roots() {
-  rm -rf "$work/roots" "$work/certs.zip"
-  curl -fsS --max-time 60 "${curlopts[@]}" "$@" -o "$work/certs.zip" "https://$vc/certs/download.zip" ||
-    die "could not download vCenter's CA certificates (https://$vc/certs/download.zip)"
-  unzip -q -o -j "$work/certs.zip" 'certs/lin/*.0' -d "$work/roots" 2>/dev/null || die "vCenter's certs/download.zip holds no CA certificates"
-}
-# root_for: the root in $work/roots that signed $work/leaf.pem
-root_for() {
-  local f
-  for f in "$work"/roots/*.0; do
-    if [ -f "$f" ] && openssl verify -CAfile "$f" -untrusted "$work/chain.pem" "$work/leaf.pem" >/dev/null 2>&1; then
-      echo "$f"; return 0
-    fi
-  done
-  return 1
-}
-subject() { openssl x509 -in "$1" -noout -subject | sed 's/^subject= *//'; }
-fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/^[^=]*=//'; }
-
-# vCenter: this machine's CAs, --ca, or the root in vCenter's CA list that signed its certificate.
+vchost=${vcenter%%:*}; vcport=${vcenter#"$vchost"}; vcport=${vcport#:}
 vc_ca=()
-vchost=${vc%%:*}; vcport=443
-[ "$vc" = "$vchost" ] || vcport=${vc#*:}
-if trusted "https://$vc/"; then
-  :
-elif [ -n "$ca" ]; then
-  trusted "https://$vc/" --cacert "$ca" || die "the CA in $ca does not sign vCenter's certificate"
-  vc_ca=(--cacert "$ca")
-else
-  chain "$vchost" "$vcport"
-  vcenter_roots -k   # not trusted yet: the fingerprint below is the check
-  root=$(root_for) || die "this machine does not trust vCenter's certificate, and no CA in vCenter's CA list signs it: pass the CA with --ca FILE"
-  s=$(subject "$root"); fp=$(fingerprint "$root")
-  terminal || die "this machine does not trust vCenter's certificate. Its root CA is $s, SHA-256 fingerprint $fp: once you have checked that, pass the CA with --ca FILE, or run this script in a terminal and answer yes"
-  {
-    echo "This machine does not trust vCenter's certificate. vCenter's CA list has the root CA that signs it:"
-    echo "  $s"
-    echo "  SHA-256 fingerprint $fp"
-    echo "Check the fingerprint against the CA your browser shows for $vchost, or ask whoever runs your CA."
-  } >&2
-  ask_yes=$yes; yes=   # --yes never trusts a CA
-  ask "Trust this CA for vCenter and the Supervisor?" || die "CA not trusted: pass it with --ca FILE"
-  yes=$ask_yes
+if [ -z "$ca" ] && ! verifies "https://$vcenter/"; then
+  chain "$vchost" "${vcport:-443}"
+  roots -k   # unverified: the question below is the check
+  root=$(signer "$work/roots") ||
+    die "this machine does not trust vCenter's certificate, and no CA in vCenter's CA list signs it: pass the CA with --ca FILE"
+  trust "$root" "$work/ca.pem" vCenter "$vchost" "Trust this CA for vCenter and the Supervisor?"
   ca=$work/ca.pem
-  cp "$root" "$ca"
-  vc_ca=(--cacert "$ca")
-  trusted "https://$vc/" "${vc_ca[@]}" || die "vCenter's certificate does not verify with that CA"
+fi
+if [ -n "$ca" ]; then
+  vc_ca=(--cacert "$ca" --capath "$work/none")
+  verifies "https://$vcenter/" "${vc_ca[@]}" || die "vCenter's certificate does not verify with the CA in $ca"
 fi
 
-# --- APIs --------------------------------------------------------------------------------------------
-# http METHOD URL [curl args]: the body goes to $work/body, the status to $work/code
-http() {
-  local m=$1 u=$2; shift 2
-  curl -sS --max-time 300 "${curlopts[@]}" -X "$m" -o "$work/body" -w '%{http_code}' "$@" "$u" \
-    > "$work/code" 2> "$work/err" || { echo 000 > "$work/code"; head -c 300 "$work/err" > "$work/body"; }
-}
-# answer WHAT: prints the body of a 2xx answer; returns 2 for 404 and 1 for other errors
-answer() {
-  local code
-  code=$(cat "$work/code")
-  case $code in
-    2??) cat "$work/body" ;;
-    404) return 2 ;;
-    *) echo "install-addon: $1: HTTP $code $(jq -r '.messages[0].default_message // .message // .error_type // empty' \
-         "$work/body" 2>/dev/null || head -c 300 "$work/body")" >&2
-       return 1 ;;
+# --- vCenter's and the Supervisor's APIs ---------------------------------------------------------
+# auth login|vc|sv: the login, or a session, as curl's config, which curl reads from a pipe
+auth() {
+  case $1 in
+    login) printf 'header = "Authorization: Basic %s"\n' "$(printf '%s:%s' "$user" "$password" | base64 | tr -d '\n')" ;;
+    vc) printf 'header = "vmware-api-session-id: %s"\n' "$vc_session" ;;
+    sv) printf 'header = "Authorization: Bearer %s"\n' "$sv_token" ;;
   esac
 }
-vc_auth() { printf 'header = "vmware-api-session-id: %s"\n' "$vc_session"; }
-# vcapi METHOD PATH [JSON]: vCenter's API
-vcapi() {
-  if [ $# -ge 3 ]; then
-    http "$1" "https://$vc/api$2" "${vc_ca[@]+"${vc_ca[@]}"}" -K <(vc_auth) -H 'Content-Type: application/json' --data-binary @- <<<"$3"
+# api vc|sv METHOD URL [BODY [CONTENT_TYPE]]: a call in that session; prints the reply, as reply does
+api() {
+  local s=$1 m=$2 u=$3 tls=()
+  if [ "$s" = vc ]; then tls=("${vc_ca[@]+"${vc_ca[@]}"}"); else tls=("${sv_ca[@]+"${sv_ca[@]}"}"); fi
+  if [ $# -ge 4 ]; then
+    http "$m" "$u" "${tls[@]+"${tls[@]}"}" -K <(auth "$s") -H "Content-Type: ${5:-application/json}" --data-binary @- <<<"$4"
   else
-    http "$1" "https://$vc/api$2" "${vc_ca[@]+"${vc_ca[@]}"}" -K <(vc_auth)
+    http "$m" "$u" "${tls[@]+"${tls[@]}"}" -K <(auth "$s")
   fi
-  answer "vCenter $1 $2"
+  reply "$m $u"
 }
-sv_auth() { printf 'header = "Authorization: Bearer %s"\n' "$sv_token"; }
-# kapi METHOD PATH [BODY [CONTENT_TYPE]]: the Supervisor's Kubernetes API
-kapi() {
-  if [ $# -ge 3 ]; then
-    http "$1" "https://$sv$2" "${sv_ca[@]+"${sv_ca[@]}"}" -K <(sv_auth) -H "Content-Type: ${4:-application/json}" --data-binary @- <<<"$3"
-  else
-    http "$1" "https://$sv$2" "${sv_ca[@]+"${sv_ca[@]}"}" -K <(sv_auth)
-  fi
-  answer "Supervisor $1 $2"
-}
+vcapi() { local m=$1 p=$2; shift 2; api vc "$m" "https://$vcenter/api/vcenter/namespace-management$p" "$@"; }
+svapi() { local m=$1 p=$2; shift 2; api sv "$m" "https://$sv$p" "$@"; }
+# exists CALL...: whether an API call finds what it asks for. A 404 is no; other errors end the run.
+exists() { local missing_ok=1 rc=0; "$@" >/dev/null || rc=$?; [ $rc = 0 ] || [ $rc = 2 ] || exit 1; [ $rc = 0 ]; }
+absent() { ! exists "$@"; }
 addons=/apis/addons.kubernetes.vmware.com/v1alpha1
 public=vmware-system-vks-public
 
-# --- Log in ------------------------------------------------------------------------------------------
-if [ -z "$user" ]; then
-  terminal || die "pass --user or set VSPHERE_USER"
-  printf 'vSphere user (e.g. administrator@vsphere.local): ' >&2
-  IFS= read -r user </dev/tty
-  [[ $user =~ ^[^\"\\:[:space:]]+$ ]] || die "unexpected characters in the user name"
-fi
-password=${VSPHERE_PASSWORD:-}
-if [ -z "$password" ]; then
-  terminal || die "set VSPHERE_PASSWORD or run this in a terminal"
-  printf 'Password for %s (input hidden): ' "$user" >&2
-  IFS= read -rs password </dev/tty; echo >&2
-fi
+# --- Log in to vCenter ---------------------------------------------------------------------------
+[ -n "$password" ] || password=$(ask_for "Password for $user (hidden)" "set VSPHERE_PASSWORD" -s)
 [ -n "$password" ] || die "no password"
-# The user and password for curl's config, read from a pipe, never from the command line.
-basic() { local p=${password//\\/\\\\}; p=${p//\"/\\\"}; printf 'user = "%s:%s"\n' "$user" "$p"; }
-http POST "https://$vc/api/session" "${vc_ca[@]+"${vc_ca[@]}"}" -K <(basic)
-[ "$(cat "$work/code")" = 201 ] || [ "$(cat "$work/code")" = 200 ] || die "vCenter did not accept the login (HTTP $(cat "$work/code"))"
-vc_session=$(jq -r 'if type == "string" then . else empty end' "$work/body"); rm -f "$work/body"
-[ -n "$vc_session" ] || die "no session in vCenter's reply"
+http POST "https://$vcenter/api/session" "${vc_ca[@]+"${vc_ca[@]}"}" -K <(auth login)
+case $code in 200 | 201) ;; *) die "vCenter did not accept the login (HTTP $code)" ;; esac
+session=$(jq -r 'strings' "$work/body" 2>/dev/null) || true
+rm -f "$work/body"
+token_ok "$session" || die "no session in vCenter's reply"
+vc_session=$session
 
-# --- The Supervisor(s) -------------------------------------------------------------------------------
-sups=$(vcapi GET /vcenter/namespace-management/supervisors/summaries | jq -c '[.items[] | {id: .supervisor, name: .info.name}]')
+# --- The Supervisor ------------------------------------------------------------------------------
+sups=$(vcapi GET /supervisors/summaries | jq -c '[.items[] | {id: .supervisor, name: .info.name}]')
 names=$(jq -r 'map(.name) | join(", ")' <<<"$sups")
+if [ -z "$supervisor" ] && [ "$(jq length <<<"$sups")" -gt 1 ] && [ "$mode" != status ]; then
+  supervisor=$(ask_for "vCenter has more than one Supervisor. Which one ($names)" "pass --supervisor NAME")
+fi
 if [ -n "$supervisor" ]; then
   sups=$(jq -c --arg n "$supervisor" 'map(select(.name == $n))' <<<"$sups")
   [ "$(jq length <<<"$sups")" -gt 0 ] || die "vCenter has no Supervisor $supervisor (it has: ${names:-none})"
 fi
-case $(jq length <<<"$sups") in
-  0) die "vCenter has no Supervisor" ;;
-  1) ;;
-  *)
-    if [ "$mode" != status ]; then
-      terminal || die "vCenter has more than one Supervisor ($names): pass --supervisor NAME"
-      printf 'vCenter has more than one Supervisor (%s). Which one? ' "$names" >&2
-      IFS= read -r supervisor </dev/tty
-      sups=$(jq -c --arg n "$supervisor" 'map(select(.name == $n))' <<<"$sups")
-      [ "$(jq length <<<"$sups")" = 1 ] || die "vCenter has no Supervisor '$supervisor' (it has: $names)"
-    fi ;;
-esac
+[ "$(jq length <<<"$sups")" -gt 0 ] || die "vCenter has no Supervisor"
 
-# connect ID NAME: the Supervisor's address, certificate and login (sets sv, sv_ca, sv_token)
+# connect ID NAME: the Supervisor's address (sv), CA (sv_ca) and session (sv_token)
 connect() {
-  sv=$(vcapi GET "/vcenter/namespace-management/supervisors/$1/summary" | jq -r '.APIEndpoint // empty')
-  [ -n "$sv" ] || die "vCenter gives no address for Supervisor $2"
+  local root token
+  sv=$(vcapi GET "/supervisors/$1/summary" | jq -r '.APIEndpoint // empty')
+  [[ $sv =~ ^[A-Za-z0-9.-]+$ ]] || die "vCenter gives no address for Supervisor $2"
   sv_ca=()
-  if trusted "https://$sv/"; then
-    :
-  elif [ -n "$ca" ] && trusted "https://$sv/" --cacert "$ca"; then
-    sv_ca=(--cacert "$ca")
-  else
+  if [ -n "$ca" ] && verifies "https://$sv/" --cacert "$ca" --capath "$work/none"; then
+    sv_ca=(--cacert "$ca" --capath "$work/none")
+  elif ! verifies "https://$sv/"; then
+    # The CA in vCenter's CA list that signs it: vCenter is trusted by now.
     chain "$sv" 443
-    vcenter_roots "${vc_ca[@]+"${vc_ca[@]}"}"   # vCenter is trusted by now: its list is its own
-    local root
-    root=$(root_for) || die "no CA in vCenter's CA list signs the certificate of Supervisor $2 ($sv): pass the CA with --ca FILE"
-    cp "$root" "$work/sv-ca.pem"
-    sv_ca=(--cacert "$work/sv-ca.pem")
-    trusted "https://$sv/" "${sv_ca[@]}" || die "the certificate of Supervisor $2 ($sv) does not verify with vCenter's CA $(subject "$root")"
+    roots "${vc_ca[@]+"${vc_ca[@]}"}"
+    root=$(signer "$work/roots") ||
+      die "no CA in vCenter's CA list signs the certificate of Supervisor $2 ($sv): pass the CA with --ca FILE"
+    openssl x509 -in "$root" -out "$work/sv-ca.pem"
+    sv_ca=(--cacert "$work/sv-ca.pem" --capath "$work/none")
+    verifies "https://$sv/" "${sv_ca[@]}" || die "the certificate of Supervisor $2 ($sv) does not verify with vCenter's CA"
   fi
-  http POST "https://$sv/wcp/login" "${sv_ca[@]+"${sv_ca[@]}"}" -K <(basic) -H 'Content-Type: application/json'
-  [ "$(cat "$work/code")" = 200 ] || die "Supervisor $2 did not accept the login (HTTP $(cat "$work/code"))"
-  sv_token=$(jq -r '.session_id // empty' "$work/body"); rm -f "$work/body"
-  [ -n "$sv_token" ] || die "no session in the reply of Supervisor $2"
+  http POST "https://$sv/wcp/login" "${sv_ca[@]+"${sv_ca[@]}"}" -K <(auth login) -H 'Content-Type: application/json'
+  [ "$code" = 200 ] || die "Supervisor $2 did not accept the login (HTTP $code)"
+  token=$(jq -r '.session_id // empty' "$work/body" 2>/dev/null) || true
+  rm -f "$work/body"
+  token_ok "$token" || die "no session in the reply of Supervisor $2"
+  sv_token=$token
 }
 
-# look ID NAME: what the Supervisor has of each way
-#   service   the Supervisor Service ("ID VERSION STATUS"), the quickstart's way
-#   regs      AddonRepositories of the add-on in vmware-system-vks-public, the per-vSphere-Namespace way
+# look ID NAME: what Supervisor NAME has of either way
+#   service   the Supervisor Service, as "NAME VERSION STATUS" (every cluster)
+#   regs      the add-on's AddonRepositories in vmware-system-vks-public (per vSphere Namespace)
 #   aris      their AddonRepositoryInstalls
-#   installs  AddonInstalls of the add-on outside the service's own namespace (NAMESPACE/NAME)
+#   installs  the add-on's AddonInstalls outside the service's own namespace, as NAMESPACE/NAME
 look() {
-  service=$(vcapi GET "/vcenter/namespace-management/supervisors/$1/supervisor-services" | jq -r \
-    '.supervisor_services[]? | select(.supervisor_service | startswith("vks-terminal.")) |
-     "\(.supervisor_service) \(.current_version // "-") \(.config_status // "-")"' | head -1)
   local list
-  list=$(kapi GET "$addons/namespaces/$public/addonrepositories") || die "cannot list the add-on registrations on Supervisor $2: this needs a vSphere administrator"
+  service=$(vcapi GET "/supervisors/$1/supervisor-services" | jq -r 'first(.supervisor_services[]? |
+    select(.supervisor_service | startswith("vks-terminal.")) |
+    "\(.supervisor_service) \(.current_version // "-") \(.config_status // "-")")')
+  list=$(svapi GET "$addons/namespaces/$public/addonrepositories") ||
+    die "cannot read the add-on registrations of Supervisor $2: this needs a vSphere administrator"
   regs=$(jq -r '.items[] | select(.metadata.labels["app.kubernetes.io/name"] == "vks-terminal" or
     ((.metadata.annotations["addons.kubernetes.vmware.com/package-offerings"] // "") | test("\"vks-terminal[.]"))) |
     .metadata.name' <<<"$list")
-  list=$(kapi GET "$addons/namespaces/$public/addonrepositoryinstalls") || die "cannot list the add-on registrations on Supervisor $2"
+  list=$(svapi GET "$addons/namespaces/$public/addonrepositoryinstalls")
   aris=$(jq -r --arg r "$regs" '($r | split("\n")) as $regs | .items[] |
     select(.spec.addonRepositoryRef.name as $n | $regs | index($n)) | .metadata.name' <<<"$list")
-  list=$(kapi GET "$addons/addoninstalls") || die "cannot list the AddonInstalls on Supervisor $2: this needs a vSphere administrator"
+  list=$(svapi GET "$addons/addoninstalls")
   installs=$(jq -r '.items[] | select(.spec.addonRef.name == "vks-terminal" and
     (.metadata.namespace | startswith("svc-vks-terminal") | not)) | "\(.metadata.namespace)/\(.metadata.name)"' <<<"$list")
 }
 oneline() { tr '\n' ' ' | sed 's/ *$//; s/ /, /g'; }
+summary() { echo "registration $(oneline <<<"${regs:-none}"); AddonInstalls: $(oneline <<<"${installs:-none}")"; }
 # older A B: whether version A comes before version B, by semantic versioning (1.2.3-rc.1 < 1.2.3)
 older() {
   jq -en --arg a "$1" --arg b "$2" '
@@ -364,153 +353,138 @@ older() {
             | map(if test("^[0-9]+$") then [0, tonumber] else [1, .] end))] else [1] end)];
     ($a | key) < ($b | key)' >/dev/null
 }
-per_namespace_summary() {
-  echo "registration $(oneline <<<"${regs:-none}"); AddonInstalls: $(oneline <<<"${installs:-none}")"
-}
 
-# --- The quickstart's way: the Supervisor Service ------------------------------------------------------
+# --- Every cluster: the Supervisor Service -------------------------------------------------------
 every_cluster() {
-  local id=$1 name=$2
+  local id=$1 name=$2 f=$work/supervisor-service.yaml svc ver cur cur_ver cur_status
   if [ -n "$regs$installs" ]; then
-    die "Supervisor $name has the per-vSphere-Namespace install ($(per_namespace_summary)). Changed nothing: a Supervisor has one way or the other. Keep that one, or take it off first with --remove."
+    die "Supervisor $name has the per-vSphere-Namespace way ($(summary)), and a Supervisor has one way only. Changed nothing: keep it, or take it off first with --remove."
   fi
-  local f=$work/supervisor-service.yaml svc ver state body
-  svc=$(awk '/^kind: Package$/ {p = 1} p && /^  refName:/ {print $2; exit}' "$f" | tr -d "\"'")
-  ver=$(awk '/^kind: Package$/ {p = 1} p && /^  version:/ {print $2; exit}' "$f" | tr -d "\"'")
-  if [[ $svc != vks-terminal.* ]] || ! [[ $ver =~ ^[0-9]+[.][0-9]+[.][0-9]+ ]]; then die "$f is not VKS Terminal's Supervisor Service"; fi
-  local cur cur_ver cur_status
+  read -r svc ver < <(awk '/^kind: Package$/ {p = 1} p && !s && /^  refName:/ {s = $2} p && !v && /^  version:/ {v = $2}
+    END {print s, v}' "$f" | tr -d "\"'")
+  if ! [[ $svc =~ ^vks-terminal[.][a-z0-9.-]+$ && $ver =~ $semver ]]; then die "$f is not VKS Terminal's Supervisor Service"; fi
   read -r cur cur_ver cur_status <<<"$service" || true
   if [ "$cur" = "$svc" ] && [ "$cur_ver" = "$ver" ]; then
     [ "$cur_status" != ERROR ] ||
-      die "Supervisor $name has $svc $ver, in ERROR: the vSphere Client shows why (Supervisor Management > Services). Take it off with --remove, then install it again."
+      die "Supervisor $name has $svc $ver in ERROR; the vSphere Client says why (Supervisor Management > Services). Take it off with --remove, then install it again."
     info "Supervisor $name has $svc $ver already ($cur_status)"
     return 0
   fi
-  if [ -n "$cur" ] && [ "$cur" != "$svc" ]; then
-    die "Supervisor $name has another VKS Terminal Supervisor Service, $cur: take it off first with --remove"
-  fi
-  # vCenter refuses to move a Supervisor Service to an older version ("not compatible"), after the older
-  # version has been added to its catalog. Say so before anything changes.
-  if [ -n "$cur" ] && older "$ver" "$cur_ver"; then
-    die "Supervisor $name has $svc $cur_ver, newer than this release's $ver. Changed nothing: use the install-addon of $cur_ver or later."
-  fi
-  # Ask first: nothing changes before the answer.
-  echo "VKS Terminal's Supervisor Service is not signed, so vCenter installs it only if it is accepted as unverified (the vSphere Client asks the same). It holds no container images: only the add-on's registration and one AddonInstall for every cluster." >&2
+  [ -z "$cur" ] || [ "$cur" = "$svc" ] || die "Supervisor $name has another VKS Terminal Supervisor Service, $cur: take it off first with --remove"
+  # vCenter refuses to move a service to an older version, but only once it has that version.
+  if [ -n "$cur" ] && older "$ver" "$cur_ver"; then die "Supervisor $name has $svc $cur_ver, newer than this release's $ver. Changed nothing."; fi
+  echo "VKS Terminal's Supervisor Service is not signed: vCenter installs it as unverified. It holds no container images, only the add-on's registration and one AddonInstall." >&2
   if [ -n "$cur" ]; then
-    ask "Upgrade $svc on Supervisor $name from $cur_ver to $ver, accepting it as unverified?" || die "Changed nothing."
+    ask "Upgrade $svc on Supervisor $name from $cur_ver to $ver, as unverified?" || die "Changed nothing."
   else
-    ask "Install $svc $ver on Supervisor $name, accepting it as unverified?" || die "Changed nothing."
+    ask "Install $svc $ver on Supervisor $name, as unverified?" || die "Changed nothing."
   fi
-  # vCenter's catalog: the service, and this version of it.
-  content=$(base64 < "$f" | tr -d '\n')
-  if body=$(vcapi GET "/vcenter/namespace-management/supervisor-services/$svc"); then
-    state=$(jq -r '.state // empty' <<<"$body")
-    if [ "$state" = DEACTIVATED ]; then
-      vcapi PATCH "/vcenter/namespace-management/supervisor-services/$svc?action=activate" >/dev/null || die "could not activate $svc in vCenter"
-    fi
-    if body=$(vcapi GET "/vcenter/namespace-management/supervisor-services/$svc/versions/$ver"); then
-      if [ "$(jq -r '.state // empty' <<<"$body")" = DEACTIVATED ]; then
-        vcapi PATCH "/vcenter/namespace-management/supervisor-services/$svc/versions/$ver?action=activate" >/dev/null ||
-          die "could not activate $svc $ver in vCenter"
-      fi
-    else
-      [ $? = 2 ] || die "could not read $svc $ver from vCenter"
-      info "Adding $svc $ver to vCenter's Supervisor Services"
-      vcapi POST "/vcenter/namespace-management/supervisor-services/$svc/versions" \
-        "$(jq -nc --arg c "$content" '{carvel_spec: {content: $c}}')" >/dev/null || die "vCenter did not take $svc $ver"
-    fi
-  else
-    [ $? = 2 ] || die "could not read $svc from vCenter"
-    info "Adding $svc $ver to vCenter's Supervisor Services"
-    vcapi POST /vcenter/namespace-management/supervisor-services \
-      "$(jq -nc --arg c "$content" '{carvel_spec: {version_spec: {content: $c}}}')" >/dev/null || die "vCenter did not take $svc $ver"
-  fi
-  # The Supervisor: install, or upgrade.
+  catalog "$svc" "$ver" "$f"
   if [ -n "$cur" ]; then
-    vcapi PUT "/vcenter/namespace-management/supervisors/$id/supervisor-services/$svc" \
+    vcapi PUT "/supervisors/$id/supervisor-services/$svc" \
       "$(jq -nc --arg v "$ver" '{version: $v, accept_unverified_service: true}')" >/dev/null || die "vCenter did not upgrade $svc"
   else
-    vcapi POST "/vcenter/namespace-management/supervisors/$id/supervisor-services" \
+    vcapi POST "/supervisors/$id/supervisor-services" \
       "$(jq -nc --arg s "$svc" --arg v "$ver" '{supervisor_service: $s, version: $v, accept_unverified_service: true}')" >/dev/null ||
       die "vCenter did not install $svc"
   fi
-  local status=
-  for _ in $(seq 1 60); do
-    body=$(vcapi GET "/vcenter/namespace-management/supervisors/$id/supervisor-services/$svc") || true
-    status=$(jq -r '.config_status // empty' <<<"${body:-null}" 2>/dev/null)
-    case $status in CONFIGURED | ERROR) break ;; esac
-    sleep 10
-  done
-  case $status in
-    CONFIGURED)
-      info "Supervisor $name has $svc $ver. VKS fetches the add-on's catalog within minutes; then every VKS cluster gets the add-on, except a cluster labelled vks-terminal=disabled." ;;
-    *)
-      die "$svc on Supervisor $name is ${status:-not configured} after 10 minutes: $(jq -r '[.messages[]?.default_message] | join("; ")' <<<"${body:-null}" 2>/dev/null)" ;;
-  esac
+  state=; notes=
+  poll 60 10 configured "$id" "$svc" || die "$svc on Supervisor $name is ${state:-not configured} after 10 minutes${notes:+: $notes}"
+  info "Supervisor $name has $svc $ver. VKS reads the add-on's catalog within minutes; then every VKS cluster gets the add-on, except one labelled vks-terminal=disabled."
+}
+# catalog SERVICE VERSION FILE: the service, and this version of it, in vCenter's catalog and active
+# (a --remove cut short leaves them deactivated)
+catalog() {
+  local c=/supervisor-services/$1 content
+  content=$(base64 < "$3" | tr -d '\n')
+  if absent vcapi GET "$c"; then
+    info "Adding $1 $2 to vCenter's Supervisor Services"
+    vcapi POST /supervisor-services "$(jq -nc --arg c "$content" '{carvel_spec: {version_spec: {content: $c}}}')" >/dev/null ||
+      die "vCenter did not take $1 $2"
+    return 0
+  fi
+  active "$c"
+  if exists vcapi GET "$c/versions/$2"; then
+    active "$c/versions/$2"
+  else
+    info "Adding $1 $2 to vCenter's Supervisor Services"
+    vcapi POST "$c/versions" "$(jq -nc --arg c "$content" '{carvel_spec: {content: $c}}')" >/dev/null || die "vCenter did not take $1 $2"
+  fi
+}
+active() {
+  if [ "$(vcapi GET "$1" | jq -r .state)" = DEACTIVATED ]; then
+    vcapi PATCH "$1?action=activate" >/dev/null || die "vCenter did not activate ${1#/supervisor-services/}"
+  fi
+}
+# configured ID SERVICE: whether the service is configured on the Supervisor (its state in $state)
+configured() {
+  local body
+  body=$(vcapi GET "/supervisors/$1/supervisor-services/$2") || body=null
+  state=$(jq -r '.config_status // empty' <<<"$body")
+  notes=$(jq -r '[.messages[]?.default_message] | join("; ")' <<<"$body")
+  [ "$state" != ERROR ] || die "$2 is in ERROR on the Supervisor${notes:+: $notes}"
+  [ "$state" = CONFIGURED ]
 }
 
-# --- The other way: the registration, and AddonInstalls per vSphere Namespace ------------------------
+# --- Per vSphere Namespace: the registration, and an AddonInstall for each --enable ---------------
 per_namespace() {
-  local name=$2 ns doc kind obj objns plural
+  local name=$2 ns doc kind obj objns plural docs=() new=() register='' q
   if [ -n "$service" ]; then
-    die "Supervisor $name has the VKS Terminal Supervisor Service ($service), which turns the add-on on for every cluster. Changed nothing: a Supervisor has one way or the other. Label a cluster vks-terminal=disabled to keep it off, or take the service off first with --remove."
+    die "Supervisor $name has the Supervisor Service ${service%% *}, and a Supervisor has one way only. Changed nothing: keep it (a cluster labelled vks-terminal=disabled is left out), or take it off first with --remove."
   fi
   for ns in "${enables[@]+"${enables[@]}"}"; do
-    kapi GET "/api/v1/namespaces/$ns" >/dev/null || die "Supervisor $name has no vSphere Namespace $ns. Changed nothing."
+    exists svapi GET "/api/v1/namespaces/$ns" || die "Supervisor $name has no vSphere Namespace $ns. Changed nothing."
+    grep -q "^$ns/" <<<"$installs" || new+=("$ns")
   done
-  if [ -n "$regs" ] && [ -n "$aris" ]; then
-    info "Supervisor $name has the add-on's registration already ($(oneline <<<"$regs"))"
-  else
-    # The release's addonrepository.yaml: an AddonRepository and its AddonRepositoryInstall.
+  if [ -z "$regs" ] || [ -z "$aris" ]; then
+    register=1
+    # addonrepository.yaml: an AddonRepository and its AddonRepositoryInstall, one document each
     awk -v d="$work" 'BEGIN {n = 1} /^---$/ {n++; next} {print > (d "/doc." n ".yaml")}' "$work/addonrepository.yaml"
     for doc in "$work"/doc.*.yaml; do
-      kind=$(awk '/^kind:/ {print $2; exit}' "$doc")
-      obj=$(awk '/^metadata:/ {m = 1; next} /^[^ ]/ {m = 0} m && /^  name:/ {print $2; exit}' "$doc")
-      objns=$(awk '/^metadata:/ {m = 1; next} /^[^ ]/ {m = 0} m && /^  namespace:/ {print $2; exit}' "$doc")
-      case $kind in
-        AddonRepository) plural=addonrepositories ;;
-        AddonRepositoryInstall) plural=addonrepositoryinstalls ;;
-        *) die "unexpected $kind in addonrepository.yaml" ;;
-      esac
-      [ "$objns" = "$public" ] || die "unexpected namespace $objns in addonrepository.yaml"
-      # A run cut short may have made the one and not the other.
-      if kapi GET "$addons/namespaces/$public/$plural/$obj" >/dev/null 2>&1; then
-        info "$kind $obj is there already"
-        continue
+      read -r kind obj objns < <(awk '/^kind:/ {k = $2} /^metadata:/ {m = 1; next} /^[^ ]/ {m = 0}
+        m && /^  name:/ {n = $2} m && /^  namespace:/ {s = $2} END {print k, n, s}' "$doc")
+      case $kind in AddonRepository | AddonRepositoryInstall) ;; *) die "unexpected kind $kind in addonrepository.yaml" ;; esac
+      if [ "$objns" != "$public" ] || ! [[ $obj =~ ^[a-z0-9.-]+$ ]]; then die "unexpected $kind $obj in $objns, in addonrepository.yaml"; fi
+      # A run cut short may have made the registration and not its AddonRepositoryInstall.
+      if [ "$kind" = AddonRepository ] && [ -n "$regs" ] && ! grep -qxF "$obj" <<<"$regs"; then
+        die "Supervisor $name has another registration of the add-on, $(oneline <<<"$regs"), without its AddonRepositoryInstall. Changed nothing: take it off with --remove, then run this again."
       fi
-      if [ "$kind" = AddonRepository ] && [ -n "$regs" ]; then
-        die "Supervisor $name has a registration of the add-on without an AddonRepositoryInstall ($(oneline <<<"$regs")). Changed nothing: take it off with --remove, then run this again."
-      fi
-      info "Creating $kind $obj in $public"
-      kapi POST "$addons/namespaces/$public/$plural" "$(cat "$doc")" application/yaml >/dev/null || die "could not create $kind $obj"
+      docs+=("$kind $obj $doc")
     done
-    # A cluster takes the newest release VKS lists when its AddonInstall selects it, and keeps it until
-    # its next Kubernetes upgrade. VKS reads a new registration's releases one by one, so before an
-    # AddonInstall goes in, wait until it lists this version's.
-    if [ ${#enables[@]} -gt 0 ]; then
-      local pkg rel=
-      pkg=$(grep -o '"vks-terminal[.][^"]*"' "$work/addonrepository.yaml" | head -1 | tr -d '"')
-      [ -z "$version" ] || [ -z "$pkg" ] || rel=$pkg.$version
-      info "Waiting until VKS lists ${rel:-a release of the add-on} (it reads the catalog within minutes)"
-      local found=
-      for _ in $(seq 1 60); do
-        found=$(kapi GET "$addons/namespaces/$public/addonreleases" | jq -r --arg r "$rel" \
-          '[.items[] | select(.spec.addonRef.name == "vks-terminal" and ($r == "" or .metadata.name == $r))] | length') || true
-        [ "${found:-0}" -gt 0 ] && break
-        sleep 10
-      done
-      [ "${found:-0}" -gt 0 ] || die "VKS lists no ${rel:-release of the add-on} after 10 minutes: the registration is in place, no AddonInstall was added. Run this again later."
-      [ -n "$rel" ] || sleep 20
-    fi
   fi
-  for ns in "${enables[@]+"${enables[@]}"}"; do
-    if grep -q "^$ns/" <<<"$installs"; then
-      info "vSphere Namespace $ns has an AddonInstall for the add-on already ($(grep "^$ns/" <<<"$installs" | oneline))"
-      continue
+  if [ -z "$register" ] && [ ${#new[@]} -eq 0 ]; then
+    info "Supervisor $name has the add-on's registration ($(oneline <<<"$regs"))${enables[*]:+, and AddonInstalls in ${enables[*]},} already"
+    return 0
+  fi
+  if [ -n "$register" ] && [ ${#new[@]} -gt 0 ]; then q="Register the add-on on Supervisor $name, and add its AddonInstall in ${new[*]}?"
+  elif [ -n "$register" ]; then q="Register the add-on on Supervisor $name?"
+  else q="Add the add-on's AddonInstall in ${new[*]}, on Supervisor $name?"; fi
+  ask "$q" || die "Changed nothing."
+  for doc in "${docs[@]+"${docs[@]}"}"; do
+    read -r kind obj doc <<<"$doc"
+    case $kind in AddonRepository) plural=addonrepositories ;; *) plural=addonrepositoryinstalls ;; esac
+    if exists svapi GET "$addons/namespaces/$public/$plural/$obj"; then
+      info "$kind $obj is there already"
+    else
+      info "Creating $kind $obj in $public"
+      svapi POST "$addons/namespaces/$public/$plural" "$(cat "$doc")" application/yaml >/dev/null || die "could not create $kind $obj"
     fi
+  done
+  if [ -n "$register" ] && [ ${#new[@]} -gt 0 ]; then
+    # An AddonInstall gives a cluster the newest release VKS lists at that moment, until the
+    # cluster's next Kubernetes upgrade, and VKS lists a new registration's releases one by one.
+    # So the AddonInstalls go in once VKS lists this version's release.
+    local pkg
+    pkg=$(awk 'match($0, /"vks-terminal[.][^"]*"/) {print substr($0, RSTART + 1, RLENGTH - 2); exit}' "$work/addonrepository.yaml")
+    release=
+    if [ -n "$version" ] && [ -n "$pkg" ]; then release=$pkg.$version; fi
+    info "Waiting until VKS lists ${release:-a release of the add-on} (it reads the catalog within minutes)"
+    poll 60 10 listed || die "VKS lists no ${release:-release of the add-on} after 10 minutes. The registration is in place, without AddonInstalls: run this again later."
+  fi
+  for ns in "${new[@]+"${new[@]}"}"; do
     # The same AddonInstall as vsphere-namespace/addoninstall.yaml.
     info "Turning the add-on on in vSphere Namespace $ns, for its clusters labelled vks-terminal=enabled"
-    kapi POST "$addons/namespaces/$ns/addoninstalls" "$(jq -nc --arg ns "$ns" '{
+    svapi POST "$addons/namespaces/$ns/addoninstalls" "$(jq -nc --arg ns "$ns" '{
       apiVersion: "addons.kubernetes.vmware.com/v1alpha1", kind: "AddonInstall",
       metadata: {name: "vks-terminal", namespace: $ns, labels: {"app.kubernetes.io/name": "vks-terminal"}},
       spec: {addonRef: {name: "vks-terminal", namespace: "vmware-system-vks-public"},
@@ -518,96 +492,93 @@ per_namespace() {
         clusters: [{selector: {matchLabels: {"vks-terminal": "enabled"}}}]}}')" >/dev/null ||
       die "could not create the AddonInstall in $ns"
   done
-  info "Supervisor $name offers the add-on to every vSphere Namespace. A vSphere Namespace turns it on with an AddonInstall (install-addon --per-namespace --enable NAMESPACE adds one); a cluster, with: kubectl label cluster CLUSTER vks-terminal=enabled"
+  info "Supervisor $name offers the add-on. Turn it on per vSphere Namespace with --per-namespace --enable NAMESPACE, and per cluster with: kubectl label cluster CLUSTER vks-terminal=enabled"
+}
+# listed: whether VKS lists $release (or, without one, any release of the add-on)
+listed() {
+  local list
+  list=$(svapi GET "$addons/namespaces/$public/addonreleases") || return 1
+  [ "$(jq --arg r "$release" '[.items[] | select(.spec.addonRef.name == "vks-terminal" and ($r == "" or .metadata.name == $r))] | length' <<<"$list")" -gt 0 ]
 }
 
-# --- Remove whichever way the Supervisor has ---------------------------------------------------------
-# gone PATH: delete a Supervisor object; one that is gone already counts as deleted
-gone() { local rc=0; kapi DELETE "$1" >/dev/null || rc=$?; [ $rc = 0 ] || [ $rc = 2 ]; }
+# --- Remove whichever way the Supervisor has -----------------------------------------------------
 remove() {
-  local id=$1 name=$2 svc body s other i
+  removed=
   if [ -z "$service$regs$installs" ]; then
-    info "Supervisor $name has neither way: nothing to remove"
+    info "Supervisor $2 has neither way: nothing to remove"
+  fi
+  if [ -n "$service" ]; then remove_service "$1" "$2"; fi
+  if [ -n "$regs$installs" ]; then remove_registration "$2"; fi
+}
+remove_service() {
+  local id=$1 name=$2 svc ver where="every cluster" list s v body
+  read -r svc ver _ <<<"$service"
+  [ -z "$regs$installs" ] || where="every cluster that no vSphere Namespace's AddonInstall selects"
+  if ! ask "Take the Supervisor Service $svc $ver off Supervisor $name? The add-on comes off $where."; then
+    [ -n "$regs$installs" ] || die "Changed nothing."
+    info "Kept $svc"
     return 0
   fi
-  if [ -n "$service" ]; then
-    local svc_ver
-    read -r svc svc_ver _ <<<"$service" || true
-    local where="every cluster"
-    [ -z "$regs$installs" ] || where="every cluster that no vSphere Namespace's AddonInstall selects"
-    if ! ask "Take the Supervisor Service $svc $svc_ver off Supervisor $name? The add-on comes off $where."; then
-      [ -n "$regs$installs" ] || die "Changed nothing."
-      info "Kept $svc"
-      service=
-    fi
-  fi
-  if [ -n "$service" ]; then
-    vcapi DELETE "/vcenter/namespace-management/supervisors/$id/supervisor-services/$svc" >/dev/null || die "vCenter did not remove $svc"
-    for _ in $(seq 1 60); do
-      vcapi GET "/vcenter/namespace-management/supervisors/$id/supervisor-services/$svc" >/dev/null 2>&1 || break
-      sleep 10
-    done
-    ! vcapi GET "/vcenter/namespace-management/supervisors/$id/supervisor-services/$svc" >/dev/null 2>&1 ||
-      die "$svc is still on Supervisor $name after 10 minutes"
-    info "Removed $svc from Supervisor $name"
-    # vCenter's catalog keeps the service while another Supervisor has it.
-    other=
-    for s in $(vcapi GET /vcenter/namespace-management/supervisors/summaries | jq -r '.items[].supervisor'); do
-      if vcapi GET "/vcenter/namespace-management/supervisors/$s/supervisor-services" |
-         jq -e --arg x "$svc" 'any(.supervisor_services[]?; .supervisor_service == $x)' >/dev/null; then other=1; fi
-    done
-    if [ -z "$other" ]; then
-      for v in $(vcapi GET "/vcenter/namespace-management/supervisor-services/$svc/versions" | jq -r '.[].version'); do
-        vcapi PATCH "/vcenter/namespace-management/supervisor-services/$svc/versions/$v?action=deactivate" >/dev/null 2>&1 || true
-        vcapi DELETE "/vcenter/namespace-management/supervisor-services/$svc/versions/$v" >/dev/null || true
-      done
-      vcapi PATCH "/vcenter/namespace-management/supervisor-services/$svc?action=deactivate" >/dev/null 2>&1 || true
-      if vcapi DELETE "/vcenter/namespace-management/supervisor-services/$svc" >/dev/null; then
-        info "Removed $svc from vCenter's Supervisor Services"
-      fi
-    fi
-  fi
-  if [ -n "$regs$installs" ]; then
-    echo "Supervisor $name has the per-vSphere-Namespace install: $(per_namespace_summary)." >&2
-    ask "Delete these? Each AddonInstall takes the add-on off its vSphere Namespace's clusters." ||
-      die "Changed nothing${service:+ more}."
-    for i in $installs; do
-      gone "$addons/namespaces/${i%%/*}/addoninstalls/${i#*/}" || die "could not delete AddonInstall $i"
-      info "Deleted AddonInstall $i"
-    done
-    for i in $aris; do
-      gone "$addons/namespaces/$public/addonrepositoryinstalls/$i" || die "could not delete AddonRepositoryInstall $i"
-      info "Deleted AddonRepositoryInstall $i"
-    done
-    # VKS refuses to delete an AddonRepository while its AddonRepositoryInstall still exists, which it
-    # does until VKS has finished with it.
-    for i in $aris; do
-      for _ in $(seq 1 60); do
-        kapi GET "$addons/namespaces/$public/addonrepositoryinstalls/$i" >/dev/null 2>&1 || break
-        sleep 5
-      done
-      ! kapi GET "$addons/namespaces/$public/addonrepositoryinstalls/$i" >/dev/null 2>&1 ||
-        die "AddonRepositoryInstall $i is still there after 5 minutes; run --remove again later"
-    done
-    for i in $regs; do
-      gone "$addons/namespaces/$public/addonrepositories/$i" || die "could not delete AddonRepository $i"
-      info "Deleted AddonRepository $i"
-    done
+  vcapi DELETE "/supervisors/$id/supervisor-services/$svc" >/dev/null || die "vCenter did not remove $svc"
+  poll 60 10 absent vcapi GET "/supervisors/$id/supervisor-services/$svc" || die "$svc is still on Supervisor $name after 10 minutes"
+  removed=1
+  info "Removed $svc from Supervisor $name"
+  # vCenter's catalog keeps the service while another Supervisor has it.
+  list=$(vcapi GET /supervisors/summaries | jq -r '.items[].supervisor')
+  for s in $list; do
+    body=$(vcapi GET "/supervisors/$s/supervisor-services")
+    if jq -e --arg x "$svc" 'any(.supervisor_services[]?; .supervisor_service == $x)' <<<"$body" >/dev/null; then return 0; fi
+  done
+  list=$(vcapi GET "/supervisor-services/$svc/versions" | jq -r '.[].version')
+  for v in $list; do
+    vcapi PATCH "/supervisor-services/$svc/versions/$v?action=deactivate" >/dev/null 2>&1 || true
+    vcapi DELETE "/supervisor-services/$svc/versions/$v" >/dev/null || true
+  done
+  vcapi PATCH "/supervisor-services/$svc?action=deactivate" >/dev/null 2>&1 || true
+  if vcapi DELETE "/supervisor-services/$svc" >/dev/null; then
+    info "Removed $svc from vCenter's Supervisor Services"
+  else
+    echo "$me: vCenter kept $svc in its Supervisor Services; the vSphere Client can remove it" >&2
   fi
 }
+remove_registration() {
+  local name=$1 i
+  echo "Supervisor $name has the per-vSphere-Namespace way: $(summary)." >&2
+  ask "Delete these? Each AddonInstall takes the add-on off its vSphere Namespace's clusters." || die "Changed nothing${removed:+ more}."
+  for i in $installs; do
+    gone "$addons/namespaces/${i%%/*}/addoninstalls/${i#*/}"
+    info "Deleted AddonInstall $i"
+  done
+  for i in $aris; do
+    gone "$addons/namespaces/$public/addonrepositoryinstalls/$i"
+    info "Deleted AddonRepositoryInstall $i"
+  done
+  # VKS refuses to delete an AddonRepository while its AddonRepositoryInstall exists, which it does
+  # until VKS has finished with it.
+  for i in $aris; do
+    poll 60 5 absent svapi GET "$addons/namespaces/$public/addonrepositoryinstalls/$i" ||
+      die "AddonRepositoryInstall $i is still there after 5 minutes: run --remove again later"
+  done
+  for i in $regs; do
+    gone "$addons/namespaces/$public/addonrepositories/$i"
+    info "Deleted AddonRepository $i"
+  done
+}
+# gone PATH: delete a Supervisor object, unless it is gone already
+gone() { local missing_ok=1 rc=0; svapi DELETE "$1" >/dev/null || rc=$?; [ $rc = 0 ] || [ $rc = 2 ] || die "could not delete ${1#"$addons"/}"; }
 
-for row in $(jq -r '.[] | "\(.id)|\(.name)"' <<<"$sups"); do
-  id=${row%%|*}; name=${row#*|}
+# --- Each Supervisor in turn: the one chosen, or every one for --status --------------------------
+while IFS='|' read -r id name <&3; do
   connect "$id" "$name"
   look "$id" "$name"
   case $mode in
     status)
       if [ -n "$service" ] && [ -n "$regs$installs" ]; then
-        echo "$name: both ways, which conflict: Supervisor Service $service; per vSphere Namespace: $(per_namespace_summary). Keep one: --remove asks about each."
+        echo "$name: both ways, which conflict: Supervisor Service $service; per vSphere Namespace: $(summary). Keep one: --remove asks about each."
       elif [ -n "$service" ]; then
         echo "$name: every cluster (Supervisor Service $service)"
       elif [ -n "$regs$installs" ]; then
-        echo "$name: per vSphere Namespace ($(per_namespace_summary))"
+        echo "$name: per vSphere Namespace ($(summary))"
       else
         echo "$name: not installed"
       fi ;;
@@ -615,7 +586,6 @@ for row in $(jq -r '.[] | "\(.id)|\(.name)"' <<<"$sups"); do
     per-namespace) per_namespace "$id" "$name" ;;
     remove) remove "$id" "$name" ;;
   esac
-done
-unset password
+done 3< <(jq -r '.[] | "\(.id)|\(.name)"' <<<"$sups")
 }
 main "$@"
