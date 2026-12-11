@@ -1,19 +1,23 @@
 # VKS toolbox image for one Kubernetes minor version (build argument KUBERNETES, such as 1.35): the
-# toolbox's CLIs on a chiselled Ubuntu 24.04, close to a scratch image. Build it with ./build, which
-# makes one image per Kubernetes version in clis/, with the build arguments in auth.lock.
+# toolbox's CLIs on a chiselled Ubuntu 24.04, close to a scratch image. Build it with make, which
+# makes one image per Kubernetes version in clis/, with vks-terminal-auth built from ../auth.
 #
 # The stages, in the order their layers stack in the image:
 #   os       chiselled Ubuntu 24.04 (os/)
 #   overlay  the toolbox's own files (overlay/)
 #   clis     the CLIs every image carries, and the ones for one Kubernetes version (clis/)
-#   auth     vks-terminal-auth, from its release image (auth.lock)
+#   auth     vks-terminal-auth, from its image (AUTH_IMAGE)
 # The last stage, FROM scratch, stacks them. Every layer but the last (this Kubernetes version's CLIs)
 # is the same in every image, so a registry or a node stores it once.
 
 # The build stages' base: Ubuntu 24.04, an image index pinned by its digest.
 ARG UBUNTU=docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-# The vks-terminal-auth release: an image reference with its digest.
+# vks-terminal-auth's image (../auth): a local build, or in a release the image the release
+# published, by digest.
 ARG AUTH_IMAGE
+
+# vks-terminal-auth, the pod's credential helper, and its licences.
+FROM ${AUTH_IMAGE} AS auth
 
 # The operating system: a root filesystem (/rootfs) cut from Ubuntu 24.04 packages with Canonical's
 # Chisel, holding only the files of the slices listed below; no apt, no dpkg. Chisel reads the noble,
@@ -54,22 +58,21 @@ RUN echo 'toolbox:x:1000:1000:VKS toolbox:/home/toolbox:/bin/bash' >> /rootfs/et
  && install -d -o 1000 -g 1000 -m 0750 /rootfs/home/toolbox /rootfs/var/lib/vks-terminal \
  && install -d -m 0755 /rootfs/opt/vks-terminal
 
-# The toolbox's own files (/out): overlay/ at the same paths, with the CLI sets and auth.lock kept
-# alongside for reference.
+# The toolbox's own files (/out): overlay/ at the same paths, with the CLI sets kept alongside for
+# reference.
 FROM ${UBUNTU} AS overlay
 COPY overlay/ /out/
 COPY clis/ /out/usr/local/share/vks-terminal/clis/
-COPY auth.lock /out/usr/local/share/vks-terminal/
 # Modes set here, whatever the checkout has: files 0644, directories and the two commands 0755.
 RUN chmod -R u=rw,go=r,a+X /out \
  && chmod 0755 /out/usr/local/sbin/toolbox-start /out/usr/local/bin/toolbox-info
 # vi and vim are vim.tiny.
 RUN ln -s /usr/bin/vim.tiny /out/usr/local/bin/vi && ln -s /usr/bin/vim.tiny /out/usr/local/bin/vim
-# vks-terminal-auth's version, which toolbox-info lists with the CLIs' (below).
-ARG AUTH_VERSION
+# vks-terminal-auth's version, as it reports it, which toolbox-info lists with the CLIs' (below).
+COPY --from=auth /vks-terminal-auth /tmp/vks-terminal-auth
 RUN mkdir -p /out/usr/local/share/vks-terminal/versions \
- && echo "${AUTH_VERSION:?build argument AUTH_VERSION is required}" \
-      > /out/usr/local/share/vks-terminal/versions/vks-terminal-auth
+ && /tmp/vks-terminal-auth version | cut -d' ' -f2 > /out/usr/local/share/vks-terminal/versions/vks-terminal-auth \
+ && rm /tmp/vks-terminal-auth
 
 # The CLIs, installed by aqua (https://aquaproj.github.io). Each set in clis/ (all, and one per
 # Kubernetes version) names exact versions; aqua checks each download against the set's
@@ -104,9 +107,6 @@ RUN for f in /out/*/usr/local/bin/*; do \
       echo "${v#v}" > "$dir/${f##*/}"; \
     done
 
-# vks-terminal-auth, the pod's credential helper, and its licences, from its release image.
-FROM ${AUTH_IMAGE} AS auth
-
 # The image. It runs as user toolbox (1000) and works with a read-only root filesystem: the pod mounts
 # writable volumes at /var/lib/vks-terminal, /home/toolbox and /tmp, and its settings at
 # /opt/vks-terminal.
@@ -119,17 +119,18 @@ COPY --from=auth /licenses/ /usr/share/doc/vks-terminal-auth/
 # KUBERNETES names a set in clis/; the copy fails if it is empty or names none.
 ARG KUBERNETES
 COPY --from=clis /out/${KUBERNETES}/usr/ /usr/
-ARG AUTH_VERSION
+ARG AUTH_IMAGE
 # VERSION: VKS Terminal's version (../VERSION), which the image's tag carries after the Kubernetes
 # minor version, and which the portal plugin of the same version asks for.
 ARG VERSION
 # vks-terminal.catalog: the VKS add-on repository the CLI versions follow (see clis/all/aqua.yaml).
+# vks-terminal.auth: the vks-terminal-auth image the binary came from.
 LABEL org.opencontainers.image.title="VKS toolbox for Kubernetes ${KUBERNETES}" \
       org.opencontainers.image.description="kubectl, helm, k9s and VKS add-on CLIs for Kubernetes ${KUBERNETES} clusters, on chiselled Ubuntu 24.04" \
       org.opencontainers.image.version="${VERSION}" \
       vks-terminal.kubernetes="${KUBERNETES}" \
       vks-terminal.catalog="vks-addons 3.7.0-20260723" \
-      vks-terminal.auth="${AUTH_VERSION}"
+      vks-terminal.auth="${AUTH_IMAGE}"
 # DATASTORE_TYPE: calicoctl reads Calico's state through the Kubernetes API, as in VKS clusters.
 # EDITOR, PAGER: for kubectl edit and the like; vi is vim-tiny, and less shows colours with -R.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \

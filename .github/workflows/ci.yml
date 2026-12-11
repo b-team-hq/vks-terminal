@@ -53,8 +53,8 @@ jobs:
             if [ "$changed" = all ] || grep -qE "^(\.github/workflows/ci\.yml\$|$2)" <<<"$changed"; then v=true; fi
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
-          part auth 'auth/|LICENSE$'
-          # VERSION, VKS Terminal's, is the portal's, the images' and the add-on's.
+          # VERSION, VKS Terminal's, is every part's.
+          part auth 'auth/|VERSION$|LICENSE$'
           part portal 'portal/|VERSION$|LICENSE$'
           part image 'image/|auth/|VERSION$|LICENSE$'
           part addon 'addon/|VERSION$|\.github/actions/carvel/'
@@ -72,13 +72,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the Go formatting
-        run: |
-          go_image=$(sed -n 's/^GO_IMAGE=//p' auth/build)
-          podman run --rm --network none -v "$PWD/auth:/src:ro,z" -w /src "$go_image" \
-            sh -c 'files=$(gofmt -l .); [ -z "$files" ] || { echo "not formatted with gofmt:"; echo "$files"; exit 1; }'
-      - name: Vet, test and build vks-terminal-auth
-        run: auth/build
+      - name: Check (gofmt, vet, tests) and build vks-terminal-auth
+        run: make -C auth
       - name: Summary
         run: |
           { echo '### vks-terminal-auth'; echo '```'; cat auth/dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -134,19 +129,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The image carries the vks-terminal-auth of this commit, not the release auth.lock names.
-      - name: Build vks-terminal-auth from this commit
-        run: auth/build
-      - name: Build the image with it
-        run: |
-          version=$(tr -d ' \n' < auth/VERSION)
-          AUTH_IMAGE=localhost/vks-terminal-auth:$version AUTH_VERSION=$version image/build vks-terminal "$KUBERNETES"
+      - name: Build vks-terminal-auth, then the image with it
+        run: make -C image KUBERNETES="$KUBERNETES"
       - name: Test the image
-        run: image/test vks-terminal "$KUBERNETES"
+        run: make -C image test KUBERNETES="$KUBERNETES"
       - name: Summary
         run: |
-          { echo "### vks-terminal:$KUBERNETES"; echo '```'
-            podman image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' "vks-terminal:$KUBERNETES"
+          image=vks-terminal:$KUBERNETES-$(tr -d ' \n' < VERSION)
+          { echo "### $image"; echo '```'
+            podman image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' "$image"
             echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   addon:

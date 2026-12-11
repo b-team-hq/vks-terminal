@@ -1,0 +1,160 @@
+# How a terminal works
+
+What happens between a click on **Open terminal** and a shell that acts as the signed-in user, and
+what the parts expect of each other. To set VKS Terminal up or change a part, start from the
+[README](../README.md).
+
+## The parts
+
+| Part | Runs in | What it does |
+| --- | --- | --- |
+| [add-on](../addon/README.md) | The Supervisor (VKS) | Makes ConfigMap `<cluster>-vks-terminal` in the cluster's vSphere Namespace, with `imageRepository` and `addonVersion`: the switch the page reads. Binds VCF Automation groups to cluster roles in the cluster. |
+| [auth](../auth/README.md) | The toolbox pod | Keeps the user's portal session token, writes the kubectl contexts, and gets the cluster certificate. |
+| [image](../image/README.md) | The toolbox pod | Every CLI, and the pod's start (`toolbox-start`). |
+| [portal](../portal/README.md) | The user's browser | Lists the user's clusters, creates the user's toolbox pod as that user, and runs the terminal. |
+
+## From a click to a shell
+
+1. **The page lists clusters.** vSphere Namespaces come from the CCI API. Clusters
+   (`cluster.x-k8s.io`) and the user's toolbox pods come from each vSphere Namespace's Kubernetes
+   API, through VCF Automation's proxy (`/proxy/k8s/namespaces/<urn>`). For each cluster the page
+   reads ConfigMap `<cluster>-vks-terminal`; a cluster without it gets no terminal.
+2. **The page creates the toolbox pod**, the first time the user opens that cluster, as the
+   signed-in user: vSphere Pod `<cluster>-toolbox-<user>` and a ConfigMap of the same name with the
+   pod's settings. The image is the add-on's `imageRepository`, tagged with the cluster's
+   Kubernetes minor version and the plugin's version: `spec.topology.version` `v1.36.6+vmware.2`
+   and plugin 0.6.0 give `:1.36-0.6.0`.
+3. **The pod starts.** `toolbox-start`, the image's command, checks the writable volumes, writes the
+   CA bundle (the image's public CAs plus `ca.crt`) and runs `vks-terminal-auth setup`, which
+   writes the kubectl contexts. It then prints `vks-terminal: ready`, or `vks-terminal: install
+   failed` when a volume is not writable, and stays up as the pod's first process. The page waits
+   for one of the two lines in the pod's log.
+4. **The page connects.** The terminal is xterm.js on Kubernetes' exec websocket
+   (`v4.channel.k8s.io`), through the same proxy, with a TTY. The browser's portal session cookie
+   authenticates it.
+5. **The page hands over the session.** It gives `vks-terminal-auth token` the user's portal
+   session token on standard input ([below](#the-session-token)).
+6. **kubectl acts as the user.** Context `portal:<cluster>` gets a cluster certificate through
+   `vks-terminal-auth credential`; context `portal:<vSphere Namespace>` uses the token directly
+   ([below](#the-kubectl-contexts)).
+
+## The toolbox pod
+
+- **One per user and cluster.** `<user>` is the user's VCF Automation name in lower case, with every
+  run of characters other than a-z and 0-9 as one `-`. If that changes the name (`jan.k` becomes
+  `jan-k`), or the pod name would pass 63 characters, the name is shortened to fit and ends in 8
+  hex digits of the name's SHA-256, so two users never share a pod. Clusters whose names pass 46
+  characters get no toolbox.
+- **Only the user's own.** Annotation `vks-terminal/user` names the user; the page lists and opens
+  only the user's own pods.
+- **Locked down.** It runs as the image's user (1000), without privileges or capabilities, on a
+  read-only root filesystem, with three emptyDir volumes: `/var/lib/vks-terminal`, `/home/toolbox`
+  and `/tmp`.
+- **No reservations.** Its 2 CPUs, 2 GiB of memory and 4 GiB of disk are limits, with zero CPU and
+  memory requests: a vSphere Pod's requests become vSphere reservations.
+- **Replaced when it has ended.** A pod that has ended (Failed, for example evicted for lack of
+  memory, or Succeeded) never runs again, so opening the terminal replaces it.
+- **Part of the cluster.** Deleting the cluster deletes the pod. A cluster upgraded to a new
+  Kubernetes minor version needs a new pod (**Recreate toolbox**).
+- **No administrator kubeconfig.** The page reads only the cluster's API server address and CA from
+  the cluster's kubeconfig Secret, and keeps nothing else of it.
+
+## The shell
+
+- **It outlives the connection.** The page runs `bash -l` under `dtach`, one per user
+  (`/tmp/vks-terminal/<user>` in the pod). Leaving the page or losing the connection leaves the
+  shell running; opening the terminal again returns to it, until the user types `exit`.
+- **The command sets the size.** In a vSphere Pod the exec protocol's size messages do not work:
+  the first is ignored (the shell stays 80x25) and the second stops all further input while the
+  connection stays open. So the page sends none: the command that starts the shell sets its rows
+  and columns with `stty`. When the terminal changes size, the page waits half a second for it to
+  settle and connects again at the new size, back to the same shell.
+- **Returning redraws the screen.** Returning to a shell, the command first ends that shell's
+  earlier clients (a dropped connection leaves its exec process running), then attaches one row
+  short and sets the full size half a second later. The size change makes the shell, or a
+  full-screen program such as k9s, redraw.
+- **It stays connected.** VCF Automation closes an exec connection after about 150 seconds
+  without traffic (close code 1001, "Connection Idle Timeout"). The page sends an empty stdin frame
+  (no keystroke) every 30 seconds, and reconnects up to three times in a row when a connection
+  drops anyway (a sleeping laptop, a paused background tab). Keys typed while a connection opens
+  are sent once it is open.
+- **Emoji fit.** The terminal uses Unicode 11 character widths, so emoji such as k9s's take the two
+  cells programs in the pod expect, and falls back to the system's emoji font for them.
+- **The buttons.** **Reconnect** returns to the user's shell (the pod keeps running). **Recreate
+  toolbox** makes a new pod with the current settings; its shells and files are lost. **Remove
+  toolbox** deletes the pod and its ConfigMap.
+
+A login shell first shows two lines (`toolbox-info --brief`): the cluster, its vSphere Namespace
+and Kubernetes version, and a pointer to `toolbox-info`, which lists the CLIs, their versions and
+the kubectl contexts.
+
+## The session token
+
+- **The page keeps it current.** While the terminal is connected, the page gives the pod's
+  `vks-terminal-auth token` the user's portal session token on standard input, once on each
+  connection and again whenever the portal has renewed it. Every 30 seconds it checks; a token due
+  to expire within five minutes is first renewed through the portal.
+- **The pod keeps it in a file.** `vks-terminal-auth token` takes one line of at most 64 KiB and
+  saves it as `/var/lib/vks-terminal/portal-token`, mode 600. The token is never in an address or a
+  command line.
+- **It lasts an hour.** Both contexts work while the terminal is connected and for up to an hour
+  after.
+- **An old pod refuses it.** If the pod refuses the token (a toolbox made by 0.4 or older), a
+  warning under the bar says so; **Recreate toolbox** fixes it. The page tries the same token again
+  after five minutes.
+
+## The kubectl contexts
+
+`vks-terminal-auth setup` writes them when the pod starts, unless a kubeconfig exists already. It
+writes the file `kubectl config` would write: of the files in `$KUBECONFIG`, the first that exists,
+else the last; without `$KUBECONFIG`, `~/.kube/config`. The image sets
+`KUBECONFIG=/home/toolbox/.kube/config`.
+
+| Context | Reaches | Authenticates with |
+| --- | --- | --- |
+| `portal:<cluster>` (current) | The VKS cluster, checked against its own CA only | `vks-terminal-auth credential`, kubectl's credential plugin, below |
+| `portal:<vSphere Namespace>` (`…:namespace` if the names clash) | The vSphere Namespace's Kubernetes API, through VCF Automation's proxy | The token file, which kubectl reads each time (helm and k9s every minute and after a 401) |
+
+`vks-terminal-auth credential` does what the `vcf` CLI's cluster kubeconfig does:
+
+1. **VCF Automation:** a `VksCredentialRequest` for the cluster, posted to the CCI API with the
+   session token, returns a JWT for that cluster only, valid for five minutes. An expired session
+   gets HTTP 401, and the command says to connect in VKS Terminal again.
+2. **The cluster:** a `TokenCredentialRequest` with that JWT to the cluster's Pinniped Concierge
+   (JWTAuthenticator `tm-vks-jwt-authenticator`) returns a client certificate in the user's name
+   and VCF Automation groups, valid for about ten minutes.
+
+The certificate is cached in `/var/lib/vks-terminal/cluster-credential.json` (mode 600) while more
+than a minute of it is left. `vks-terminal-auth status` says how long the session and the
+certificate are valid, printing neither.
+
+## What the page and the image expect of each other
+
+One VKS Terminal version fixes all of this ([Versions](../README.md#versions)); it may change
+between versions.
+
+| What | The contract |
+| --- | --- |
+| Image | `<imageRepository>:<Kubernetes minor>-<VKS Terminal version>` |
+| Settings | `/opt/vks-terminal/vks-terminal.env` (`$VKS_TERMINAL_ENV`), from the page's ConfigMap: `KEY='value'` lines, read and never run, values only of `A-Z a-z 0-9 . _ : / @ + -` |
+| Settings keys | `VCFA_URL` (https), `ORG`, `PROJECT`, `NAMESPACE`, `NAMESPACE_ENDPOINT` (`/proxy/k8s/namespaces/…`), `CLUSTER`, `CLUSTER_UID`, `CLUSTER_SERVER` (https); optional `PINNIPED_AUTHENTICATOR` (default `tm-vks-jwt-authenticator`) |
+| CAs | `ca.crt` (VCF Automation's, optional) and `cluster-ca.crt` next to the settings |
+| Writable volumes | `/home/toolbox`, `/tmp`, `/var/lib/vks-terminal` (`$VKS_TERMINAL_STATE`) |
+| Start | `vks-terminal: ready` or `vks-terminal: install failed` in the log |
+| Shell | `bash -l` under `dtach`, with `ps`, `setsid` and `stty` |
+| Token | `vks-terminal-auth token`, one line on standard input |
+
+## The menu entry
+
+The portal puts every plugin's entry at the top of Build & Deploy > Services, above its own vSphere
+Namespace selector (extension point type `navigation:services:vcf` lands in the same place). The
+plugin cannot change the entry's indent: every plugin entry has an icon, and the portal's own
+entries under Services have none.
+
+The portal ignores an entry's `icon` image (as of VCF Automation 9.1.2) and draws `iconShape`, a
+Clarity icon shape, or a cube when there is none. `iconShapeSrc` names an SVG under `assets/` that
+the portal registers as that shape when it loads the plugin. The plugin ships Clarity's `terminal`
+outline icon as `assets/terminal.svg`, so it matches the portal's other icons and takes the menu's
+text colour, and registers it as shape `vks-terminal`, leaving Clarity's own `terminal` alone (the
+portal registers that only on some of its own pages). `icon` still names the file, for portals that
+draw the image.
