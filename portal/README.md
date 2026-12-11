@@ -83,7 +83,7 @@ environment.
 | The terminal fails with HTTP 404 after you signed in to the provider portal or another organization | The terminal is authenticated by the `vcloud_jwt` cookie, and every sign-in on the same VCF Automation address replaces it | Sign in to this organization again. Use a separate browser profile for the provider portal. |
 | After a reload on this page, Build & Deploy > Services shows only the vSphere Namespace selector and Overview | The portal lists a vSphere Namespace's services only after one of its own pages has loaded them (VCF Automation 9.1.2); a plugin cannot | Open Overview, or choose a vSphere Namespace in the selector |
 | The toolbox image cannot be pulled | The add-on's repository has no image for the cluster's Kubernetes minor version and this plugin's version | Publish that release's images to the repository the add-on names, or install the plugin of the version the images have |
-| A warning under the bar that the pod refused the session token | The toolbox was made by VKS Terminal 0.4 or older | **Recreate toolbox** |
+| A warning under the bar that the pod refused the session token | The toolbox could not save it; a toolbox from an earlier VKS Terminal version may not take it | **Recreate toolbox** |
 
 ## Files
 

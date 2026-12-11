@@ -56,7 +56,8 @@ minor version:
 **Not tied to it.** The cert-manager, cilium, istio and velero add-ons have no Kubernetes
 constraint, so every image gets the CLI for the newest version the catalog offers: istioctl 1.30,
 velero 1.18, hubble 1.19, and the latest cilium-cli and cmctl (each supports a range of versions).
-The catalog also offers Istio 1.28; istioctl 1.30 is two minor versions newer than that.
+A cluster running the catalog's Istio 1.28 gets istioctl 1.30 too, two minor versions newer; Istio's
+documentation says which istioctl versions a mesh supports.
 
 **The rest** (argocd, helm, imgpkg, k9s, kctrl, yq): the latest release.
 
@@ -82,8 +83,9 @@ The image is `FROM scratch`, with a root filesystem cut from Ubuntu packages by 
 [Chisel](https://github.com/canonical/chisel): only the files of the slices the `Containerfile`
 lists. That is 52 packages, with no apt, no dpkg and no package manager of any kind. There is no
 curl either: vks-terminal-auth makes the HTTP requests the toolbox needs, and curl would add 26
-packages. Two slice definitions are ours (`image/os/slices/`), for bash-completion and dtach, which
-Canonical's [chisel-releases](https://github.com/canonical/chisel-releases) do not define.
+packages. VKS Terminal defines two slices itself (`image/os/slices/`), for bash-completion and
+dtach, which Canonical's [chisel-releases](https://github.com/canonical/chisel-releases) do not
+define.
 
 ## The environment
 

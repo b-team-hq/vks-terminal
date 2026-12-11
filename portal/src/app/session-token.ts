@@ -73,7 +73,7 @@ export class SessionTokenRelay {
         this.report(
           `Could not pass your portal session to kubectl in your toolbox: ` +
             `${message(e)}. ` +
-            '(A toolbox made by VKS Terminal 0.4 or older cannot take it: Recreate toolbox.)',
+            '(A toolbox from an earlier VKS Terminal version may not take it: Recreate toolbox.)',
         );
       }
     } finally {

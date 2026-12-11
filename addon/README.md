@@ -2,9 +2,9 @@
 
 A VKS add-on that turns VKS Terminal on for a cluster. The VKS Terminal page offers a terminal only
 for clusters that have it, and starts their toolbox pods from the image repository it names. It
-can also bind VCF Automation groups to cluster roles in the cluster. It is ours, not Broadcom's: a
-Carvel package in our own add-on catalog, which VKS 3.7 and later accept next to their built-in
-one.
+can also bind VCF Automation groups to cluster roles in the cluster. It does not ship with VKS: it
+is a Carvel package in VKS Terminal's own add-on catalog, which VKS 3.7 and later accept next to
+their built-in one.
 
 ## Offer the add-on to every vSphere Namespace
 
@@ -154,13 +154,17 @@ From them, VKS makes:
 
 ## Status
 
-An earlier version of the AddonConfigDefinition and the cluster templates was tested with VKS
-3.8.1: turned on for a cluster with a test binding (a group to `view`), the ClusterAddon turned Ready, the
-ConfigMap appeared in the cluster's vSphere Namespace (readable by a tenant user), and the
-ClusterRoleBinding was there. With the bindings set to `[]`, the ClusterRoleBinding was gone within
-seconds and the add-on stayed Ready with its ConfigMap.
+Tested with VCF 9.1.2 and VKS 3.8.1:
 
-Not tested on a Supervisor yet: the catalog, with the templates inline in the Package and one
-registration on the tag `stable`; VKS picking up a moved tag; a cluster moving from one version to
-the next; the AddonConfig's `owned-for-deletion` annotation; a binding for a group a real user is
-in; and taking the add-on off a cluster.
+- **The catalog** (0.7.0): the release's `addonrepository.yaml`, applied once, registered the tag
+  `stable`, and VKS listed the version.
+- **On and off** (0.7.0): labelled, the cluster's ClusterAddon turned Ready and its ConfigMap named
+  the release's image repository. With the label removed, the ClusterAddon was removed, and the
+  AddonConfig with it (`owned-for-deletion`).
+- **Bindings** (before the first release, with an AddonConfig): a group bound to `view` got its
+  ClusterRoleBinding, and the cluster's vSphere Namespace had the ConfigMap, readable by a tenant
+  user. With the bindings set to `[]`, the ClusterRoleBinding was gone within seconds and the add-on
+  stayed Ready.
+
+Not tested yet: VKS picking up a moved `stable` tag, a cluster moving from one version to the next,
+and a binding for a group a real user is in.

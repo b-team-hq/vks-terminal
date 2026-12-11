@@ -99,7 +99,7 @@ the kubectl contexts.
   command line.
 - **It lasts an hour.** Both contexts work while the terminal is connected and for up to an hour
   after.
-- **An old pod refuses it.** If the pod refuses the token (a toolbox made by 0.4 or older), a
+- **A refused token.** If the pod refuses the token (a toolbox from an earlier version may), a
   warning under the bar says so; **Recreate toolbox** fixes it. The page tries the same token again
   after five minutes.
 

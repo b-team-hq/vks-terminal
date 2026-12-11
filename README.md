@@ -7,7 +7,7 @@ kubeconfig. © Broadcom, under the Apache License 2.0 ([LICENSE](LICENSE), [NOTI
 
 ## Set it up
 
-Three administrators, once each, in this order. The parts come from a
+Three steps, in this order. The parts come from a
 [GitHub release](https://github.com/b-team-hq/vks-terminal/releases): use the parts of one version
 together.
 
@@ -15,7 +15,7 @@ together.
 | --- | --- | --- | --- |
 | 1 | A Supervisor administrator, once per Supervisor | Offer the add-on to every vSphere Namespace | [Offer the add-on](addon/README.md#offer-the-add-on-to-every-vsphere-namespace) |
 | 2 | A provider administrator | Install the portal plugin | [Install the plugin](portal/README.md#install-the-plugin) |
-| 3 | Whoever manages a cluster | Turn the add-on on for the cluster | [Turn it on for a cluster](addon/README.md#turn-it-on-for-a-cluster) |
+| 3 | Whoever manages a cluster, once per cluster | Turn the add-on on for the cluster | [Turn it on for a cluster](addon/README.md#turn-it-on-for-a-cluster) |
 
 The toolbox images are published with each release, so nobody builds them to set up. The
 Supervisor and the clusters need to reach the registry they are in.
@@ -56,11 +56,11 @@ A release is one tag, `v<version>`, on a commit in `main`. GitHub Actions builds
 publishes every part to `ghcr.io/<owner>/vks-terminal/`, and makes the GitHub release last. A
 version is released once.
 
-1. In a pull request, raise the version:
+1. In a pull request, raise the version, with `version` set to it (such as `version=1.2.3`):
 
    ```bash
-   echo 0.7.0 > VERSION
-   (cd portal && npm version --no-git-tag-version 0.7.0)   # package.json and package-lock.json
+   echo "$version" > VERSION
+   (cd portal && npm version --no-git-tag-version "$version")   # package.json and package-lock.json
    ```
 
    and set `"version"` in `portal/public/manifest.json` to the same.
@@ -69,16 +69,16 @@ version is released once.
 
    ```bash
    git fetch origin
-   git tag v0.7.0 origin/main
-   git push origin v0.7.0
+   git tag "v$version" origin/main
+   git push origin "v$version"
    ```
 
 4. Watch the **Release** workflow. In order, it publishes:
 
    | Step | What |
    | --- | --- |
-   | 1 | `vks-terminal-auth:0.7.0`, checked and built |
-   | 2 | The toolbox images `vks-terminal:<minor>-0.7.0`, each built with that vks-terminal-auth (by digest) and tested |
+   | 1 | `vks-terminal-auth:<version>`, checked and built |
+   | 2 | The toolbox images `vks-terminal:<minor>-<version>`, each built with that vks-terminal-auth (by digest) and tested |
    | 3 | The add-on, into the catalog, once every image has passed and the plugin has built |
    | 4 | The GitHub release: the plugin zip, `addonrepository.yaml`, vks-terminal-auth's archive and `SHA256SUMS` |
 
@@ -88,7 +88,7 @@ version is released once.
 ## Change a part
 
 Each part builds and tests on its own; its README says how. CI builds and tests the parts a pull
-request changes. There is no branch protection, so merge only once **CI result** is green.
+request changes; merge once **CI result** is green.
 
 | Part | What it is | Build | Test |
 | --- | --- | --- | --- |

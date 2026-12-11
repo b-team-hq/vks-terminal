@@ -73,10 +73,10 @@ other part.
 
 ## Status
 
-An earlier version was tested with VCF 9.1.2 and VKS 3.8.1 in a vSphere Pod as the page runs it,
-with an organization administrator's portal session taken by `token`: in `portal:<cluster>`,
-`kubectl auth whoami` answered as that user, with the user's VCF Automation groups. This code
-differs from it in how `setup` chooses among several `$KUBECONFIG` files, in the errors for answers
-that are not JSON, and in refusing a token line over 64 KiB, which it saved cut short; those changes
-are not yet tested on a live VCF. Not tested: a user with fewer rights, and a session the page keeps
-current for more than an hour.
+Tested before the first release, with VCF 9.1.2 and VKS 3.8.1, in a vSphere Pod as the page runs
+it, with an organization administrator's portal session taken by `token`: in `portal:<cluster>`,
+`kubectl auth whoami` answered as that user, with the user's VCF Automation groups.
+
+Not tested on a live VCF yet: how `setup` chooses among several `$KUBECONFIG` files, the errors for
+answers that are not JSON, refusing a token line over 64 KiB, a user with fewer rights, and a
+session the page keeps current for more than an hour.

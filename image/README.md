@@ -14,7 +14,7 @@ them yourself to change them.
 | You need | For |
 | --- | --- |
 | podman (Linux, or a podman machine on macOS) and make | Building and testing |
-| Room on disk: one image needed more than the 14 GB a GitHub runner has free | Building |
+| More than 14 GB free on disk, even for one image: the build keeps every CLI set twice (aqua's downloads and its copies) | Building |
 | [aqua](https://aquaproj.github.io) | Updating the CLIs |
 
 ## Build the images
