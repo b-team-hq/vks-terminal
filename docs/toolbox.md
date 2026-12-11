@@ -13,8 +13,82 @@ What a toolbox image holds, and why. To build or change the images, see
 | helm, k9s, yq | Latest release |
 | bash, coreutils, dtach, findutils, gawk, grep, jq, less, procps, sed, tar, vim-tiny, … | Ubuntu 24.04's, with every rebuild |
 
-Each CLI comes with its bash completion, where it can write one. `toolbox-info` lists every CLI
-and its version.
+Each CLI comes with its bash completion, where it can write one. [`toolbox-info`](#toolbox-info)
+lists every CLI and its version.
+
+## toolbox-info
+
+`toolbox-info` describes the toolbox as one document: YAML by default, coloured on a terminal
+(unless `NO_COLOR` is set), and JSON with `-o json`, for scripts:
+
+```bash
+toolbox-info -o json | jq -r .clis.kubernetes.kubectl
+```
+
+For example, in a VKS Terminal pod for a cluster `my-cluster` (VKS Terminal 0.7.0, Kubernetes
+1.36):
+
+```yaml
+vksTerminal: 0.7.0
+kubernetes: "1.36"
+cluster:
+  name: my-cluster
+  vSphereNamespace: my-namespace
+  organization: my-org
+  project: default-project
+kubectl:
+  currentContext: portal:my-cluster
+  contexts:
+    - name: portal:my-cluster
+      reaches: cluster
+      server: https://192.0.2.10:6443
+    - name: portal:my-namespace
+      reaches: vSphereNamespace
+      server: https://vcfa.example.com/proxy/k8s/namespaces/my-namespace
+clis:
+  kubernetes:
+    antctl: 2.6.3
+    calicoctl: 3.31.7
+    kubectl: 1.36.8
+  addOns:
+    cilium: 0.20.3
+    cmctl: 2.6.2
+    hubble: 1.19.4
+    istioctl: 1.30.9
+    velero: 1.18.5
+  tools:
+    argocd: 3.6.6
+    helm: 4.3.3
+    imgpkg: 0.49.2
+    jq: 1.7.1
+    k9s: 0.60.0
+    kctrl: 0.61.2
+    vi: 9.1.0016
+    vks-terminal-auth: 0.7.0
+    yq: 4.54.3
+# kubectl acts as you while VKS Terminal is connected, and for up to an hour after
+# (vks-terminal-auth status). For another context: kubectl --context <name> ...
+```
+
+| Field | Value |
+| --- | --- |
+| `vksTerminal` | VKS Terminal's version |
+| `kubernetes` | The Kubernetes minor version the image is for |
+| `cluster` | In a VKS Terminal pod, the VKS cluster: its `name`, `vSphereNamespace`, `organization` and `project`. Elsewhere `null`. |
+| `kubectl.currentContext` | kubectl's current context |
+| `kubectl.contexts` | Each of kubectl's contexts: its `name`, its API `server`, and what it `reaches`: `cluster` (the VKS cluster), `vSphereNamespace` (its vSphere Namespace, through VCF Automation) or `other` |
+| `clis.kubernetes` | The CLIs that follow the cluster's Kubernetes version, each with its version |
+| `clis.addOns` | The CLIs for VKS's add-ons |
+| `clis.tools` | Every other tool, vks-terminal-auth, jq and vi included |
+
+Every value is a string, or `null` where toolbox-info cannot tell; versions have no leading `v`.
+YAML quotes a version such as `"1.36"`, so that it stays a string. In a VKS Terminal pod, two
+comment lines follow the YAML: how long kubectl acts as you, and how to use another context.
+`toolbox-info --brief` prints the two lines a login shell shows first.
+
+toolbox-info is a Go program with no dependencies (`image/toolbox-info/`). It reads the pod's
+settings and the versions the image build recorded, and asks kubectl for its contexts
+(`kubectl config view`).
 
 ## In place of the vcf CLI
 
@@ -66,9 +140,10 @@ documentation says which istioctl versions a mesh supports.
 | Layer | Contents | Same in every image |
 | --- | --- | --- |
 | Operating system | Chiselled Ubuntu 24.04 ([below](#chiselled-ubuntu)), about 48 MB | Yes |
-| Toolbox files | `toolbox-start`, `toolbox-info`, the login shell's setup, `/usr/share/doc/vks-terminal/THIRD-PARTY`, and in `/usr/local/share/vks-terminal` the CLI sets the image was built from | Yes |
+| Toolbox files | `toolbox-start`, the login shell's setup, `/usr/share/doc/vks-terminal/THIRD-PARTY`, and in `/usr/local/share/vks-terminal` the CLI sets the image was built from | Yes |
 | Shared CLIs | argocd, cilium, cmctl, helm, hubble, imgpkg, istioctl, k9s, kctrl, velero, yq, each with its licence in `/usr/share/doc/<cli>` | Yes |
 | vks-terminal-auth | `/usr/local/bin/vks-terminal-auth`, and VKS Terminal's licence and notice and Go's licence in `/usr/share/doc/vks-terminal` (two layers) | Yes |
+| toolbox-info | `/usr/local/bin/toolbox-info` | Yes |
 | CLIs for one Kubernetes version | antctl, calicoctl, kubectl, each with its licence | No |
 
 An image is about 1.4 GB unpacked; all but about 200 MB of it is in the shared layers, so a
@@ -76,6 +151,8 @@ registry or a node that has one image stores the others' shared part only once. 
 every file 1970, so that builds of the same sources give the same layers.) The build copies
 vks-terminal-auth and the licence files from the vks-terminal-auth image of the same version:
 built from `auth/` first, or in a release the image the release has just published, by digest.
+It builds toolbox-info itself, from `image/toolbox-info/`, with the Go image `auth/` builds with,
+once its tests pass.
 
 ## Chiselled Ubuntu
 

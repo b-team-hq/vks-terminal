@@ -3,10 +3,11 @@
 # makes one image per Kubernetes version in clis/, with vks-terminal-auth built from ../auth.
 #
 # The stages, in the order their layers stack in the image:
-#   os       chiselled Ubuntu 24.04 (os/)
-#   overlay  the toolbox's own files (overlay/)
-#   clis     the CLIs every image carries, and the ones for one Kubernetes version (clis/)
-#   auth     vks-terminal-auth, from its image (AUTH_IMAGE)
+#   os            chiselled Ubuntu 24.04 (os/)
+#   overlay       the toolbox's own files (overlay/)
+#   clis          the CLIs every image carries, and the ones for one Kubernetes version (clis/)
+#   auth          vks-terminal-auth, from its image (AUTH_IMAGE)
+#   toolbox-info  toolbox-info, built from toolbox-info/ with Go (GO_IMAGE)
 # The last stage, FROM scratch, stacks them. Every layer but the last (this Kubernetes version's CLIs)
 # is the same in every image, so a registry or a node stores it once.
 
@@ -15,9 +16,24 @@ ARG UBUNTU=docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a
 # vks-terminal-auth's image (../auth): a local build, or in a release the image the release
 # published, by digest.
 ARG AUTH_IMAGE
+# Go, pinned by its digest: the image ../auth builds with (make passes its GO_IMAGE).
+ARG GO_IMAGE
 
 # vks-terminal-auth, the pod's credential helper, with VKS Terminal's licence and notice.
 FROM ${AUTH_IMAGE} AS auth
+
+# toolbox-info, which describes the toolbox: formatted, vetted and tested, then built as
+# vks-terminal-auth is, with VKS Terminal's version. It uses Go's standard library only, so the
+# build downloads nothing.
+FROM ${GO_IMAGE} AS toolbox-info
+ARG VERSION
+ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOPROXY=off
+COPY toolbox-info/ /src/
+WORKDIR /src
+RUN files=$(gofmt -l .); [ -z "$files" ] || { echo "gofmt: format $files" >&2; exit 1; }; \
+    go vet ./... && go test -count=1 ./... \
+ && go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${VERSION}" \
+      -o /out/toolbox-info .
 
 # The operating system: a root filesystem (/rootfs) cut from Ubuntu 24.04 packages with Canonical's
 # Chisel, holding only the files of the slices listed below; no apt, no dpkg. Chisel reads the noble,
@@ -63,11 +79,12 @@ RUN echo 'toolbox:x:1000:1000:VKS toolbox:/home/toolbox:/bin/bash' >> /rootfs/et
 FROM ${UBUNTU} AS overlay
 COPY overlay/ /out/
 COPY clis/ /out/usr/local/share/vks-terminal/clis/
-# Modes set here, whatever the checkout has: files 0644, directories and the two commands 0755.
+# Modes set here, whatever the checkout has: files 0644, directories and toolbox-start 0755.
 RUN chmod -R u=rw,go=r,a+X /out \
- && chmod 0755 /out/usr/local/sbin/toolbox-start /out/usr/local/bin/toolbox-info
+ && chmod 0755 /out/usr/local/sbin/toolbox-start
 # vi and vim are vim.tiny.
-RUN ln -s /usr/bin/vim.tiny /out/usr/local/bin/vi && ln -s /usr/bin/vim.tiny /out/usr/local/bin/vim
+RUN mkdir -p /out/usr/local/bin \
+ && ln -s /usr/bin/vim.tiny /out/usr/local/bin/vi && ln -s /usr/bin/vim.tiny /out/usr/local/bin/vim
 # vks-terminal-auth's version, as it reports it, which toolbox-info lists with the CLIs' (below).
 COPY --from=auth /vks-terminal-auth /tmp/vks-terminal-auth
 RUN mkdir -p /out/usr/local/share/vks-terminal/versions \
@@ -124,6 +141,7 @@ COPY --from=os /rootfs/ /
 COPY --from=overlay /out/ /
 COPY --from=clis /out/all/ /
 COPY --from=auth /vks-terminal-auth /usr/local/bin/vks-terminal-auth
+COPY --from=toolbox-info /out/toolbox-info /usr/local/bin/toolbox-info
 # VKS Terminal's licence and notice, and Go's licence, from the vks-terminal-auth archive. The
 # overlay's /usr/share/doc/vks-terminal/THIRD-PARTY says where every part's licence is.
 COPY --from=auth /licenses/ /usr/share/doc/vks-terminal/

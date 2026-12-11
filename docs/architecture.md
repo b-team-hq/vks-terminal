@@ -85,8 +85,9 @@ what the parts expect of each other. To set VKS Terminal up or change a part, st
   toolbox** deletes the pod and its ConfigMap.
 
 A login shell first shows two lines (`toolbox-info --brief`): the cluster, its vSphere Namespace
-and Kubernetes version, and a pointer to `toolbox-info`, which lists the CLIs, their versions and
-the kubectl contexts.
+and Kubernetes version, and a pointer to `toolbox-info`, which describes the toolbox as YAML or
+JSON: the cluster, kubectl's contexts, and the CLIs with their versions
+([toolbox-info](toolbox.md#toolbox-info)).
 
 ## The session token
 

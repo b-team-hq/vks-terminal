@@ -17,13 +17,33 @@ command:
     stdout:
       - "VKS toolbox for my-cluster (vSphere Namespace my-namespace), Kubernetes {{.Env.KUBERNETES}}"
       - "kubectl, helm and k9s work on my-cluster as you. Tools and details: toolbox-info"
-  toolbox-info shows every CLI's version:
-    exec: toolbox-info
+  # toolbox-info: the document docs/toolbox.md describes, with nothing missing (no null).
+  toolbox-info describes the toolbox, its cluster and kubectl's contexts:
+    exec: >-
+      toolbox-info -o json | jq -e --arg k "$KUBERNETES"
+      '.kubernetes == $k and (.vksTerminal | test("^[0-9]+[.][0-9]+[.][0-9]+"))
+      and .cluster == {name: "my-cluster", vSphereNamespace: "my-namespace",
+      organization: "my-org", project: "default-project"}
+      and (.clis.kubernetes.kubectl | startswith($k + "."))
+      and ([.kubectl.contexts[].reaches] | sort) == ["cluster", "vSphereNamespace"]
+      and .kubectl.currentContext == "portal:my-cluster"
+      and ([.. | select(. == null)] | length) == 0'
     exit-status: 0
-    stdout:
-      - "VKS toolbox for cluster my-cluster in vSphere Namespace my-namespace"
-      - "For Kubernetes {{.Env.KUBERNETES}}: kubectl {{.Env.KUBERNETES}}."
-      - "!/ \\?(,| |$)/"
+  toolbox-info lists every CLI with its version:
+    exec: >-
+      clis=$(toolbox-info -o json | jq -r '.clis[] | keys[]') || exit 1;
+      for f in /usr/local/bin/*; do n=${f##*/};
+      case $n in vi|vim|toolbox-info) continue ;; esac;
+      echo "$clis" | grep -qxF "$n" || { echo "not listed: $n"; exit 1; }; done
+    exit-status: 0
+  toolbox-info's YAML is the same document as its JSON:
+    exec: >-
+      yaml=$(toolbox-info | yq -p yaml -o json '.' | jq -cS .) &&
+      json=$(toolbox-info -o json | jq -cS .) && [ -n "$json" ] && [ "$yaml" = "$json" ]
+    exit-status: 0
+  toolbox-info refuses another format:
+    exec: toolbox-info -o xml
+    exit-status: 2
   Bash completes the CLIs:
     exec: bash -lic '__load_completion kubectl && complete -p kubectl'
     exit-status: 0
