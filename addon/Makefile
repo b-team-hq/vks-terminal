@@ -4,13 +4,14 @@
 #   make render      the same, without the registry: renders this version only
 #   make supervisor  DOMAIN=example.com PULL=registry.example.com
 #
-# PUSH defaults to PULL. ytt checks the values and VERSION. Every step starts afresh.
+# PUSH defaults to PULL. The version is VKS Terminal's, in ../VERSION. ytt checks the values and the
+# version. Every step starts afresh.
 
 YTT ?= ytt
 KCTRL ?= kctrl
 IMGPKG ?= imgpkg
 PUSH ?= $(PULL)
-VERSION := $(shell cat VERSION)
+VERSION := $(shell cat ../VERSION)
 REF = vks-terminal.$(DOMAIN)
 CATALOG = $(PUSH)/vks-terminal/catalog
 # The digest of the catalog's tag stable, or nothing before the first release.

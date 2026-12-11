@@ -4,8 +4,10 @@ Container images with the toolbox's CLIs, for the toolbox pods the VKS Terminal 
 ([../portal](../portal/README.md)) creates. Each image is built and checked once, so a pod starts
 with everything in place: nothing is downloaded or installed when it starts.
 
-There is **one image per Kubernetes minor version**, tagged with it: `vks-terminal:1.34` to
-`vks-terminal:1.37`. A cluster's toolbox uses the image for the Kubernetes version the cluster runs,
+There is **one image per Kubernetes minor version**, tagged with it and with VKS Terminal's version
+([../VERSION](../VERSION)): `vks-terminal:1.34-0.6.0` to `vks-terminal:1.37-0.6.0`. The portal
+plugin of the same version asks for them ([../README.md](../README.md#versions)). A cluster's toolbox
+uses the image for the Kubernetes version the cluster runs,
 and that image's `kubectl`, `antctl` and `calicoctl` are the versions for it. Nothing in the image
 asks the cluster or switches versions. The page takes the image repository from the cluster's
 vks-terminal add-on ([../addon](../addon/README.md)), such as
@@ -73,8 +75,8 @@ Supervisor: Kubernetes releases v1.34.1 to v1.37.2, and add-on repository `vks-a
 The image runs as user `toolbox` (1000) and works with a read-only root filesystem. The pod needs:
 
 - the image whose tag is the cluster's Kubernetes minor version (from the cluster's
-  `spec.topology.version`, such as `v1.36.6+vmware.2` for `1.36`). A cluster upgraded to a new minor
-  version needs a new toolbox pod;
+  `spec.topology.version`, such as `v1.36.6+vmware.2` for `1.36`) and the portal plugin's version,
+  such as `1.36-0.6.0`. A cluster upgraded to a new minor version needs a new toolbox pod;
 - writable volumes (emptyDir) at `/var/lib/vks-terminal`, `/home/toolbox` and `/tmp`;
 - its settings (`vks-terminal.env`, `ca.crt`, `cluster-ca.crt`) at `/opt/vks-terminal`, from the
   page's ConfigMap.
@@ -114,13 +116,13 @@ In a vSphere Pod (checked on VCF 9.1.2):
 ## Build
 
 ```bash
-./build                                    # every image: vks-terminal:1.34 ... vks-terminal:1.37
+./build                                    # every image: vks-terminal:1.34-<version> ... :1.37-<version>
 ./build vks-terminal 1.36                   # one image
 ./build registry.example.com/vks-terminal/vks-terminal  # tagged for the repository the add-on names
 ```
 
-`build` runs `podman build` for linux/amd64 once per set in `clis/`, with `KUBERNETES` and the
-build arguments in `auth.lock`: `AUTH_IMAGE` (the vks-terminal-auth release image, by digest) and
+`build` runs `podman build` for linux/amd64 once per set in `clis/`, with `KUBERNETES`, `VERSION`
+(from `../VERSION`) and the build arguments in `auth.lock`: `AUTH_IMAGE` (the vks-terminal-auth release image, by digest) and
 `AUTH_VERSION`. `AUTH_IMAGE` and `AUTH_VERSION` in the environment name another release, such as a
 local build of [../auth](../auth/README.md):
 
@@ -129,7 +131,8 @@ AUTH_IMAGE=localhost/vks-terminal-auth:0.2.0 AUTH_VERSION=0.2.0 ./build vks-term
 ```
 
 To publish, push each tag (`podman push`) to the repository that the clusters' vks-terminal add-on
-names ([../addon](../addon/README.md)).
+names ([../addon](../addon/README.md)). A release (tag `v<version>`) does that from GitHub Actions,
+together with the plugin and the add-on of the same version ([../README.md](../README.md#releases)).
 
 The build checks everything it downloads:
 
@@ -152,7 +155,7 @@ add-on repository its CLI versions follow (`vks-terminal.catalog`) and the vks-t
 ## Test
 
 ```bash
-./test                                     # every image, as build tags them: vks-terminal:1.34 ...
+./test                                     # every image, as build tags them: vks-terminal:1.34-<version> ...
 ./test vks-terminal 1.36                    # one image
 ```
 
