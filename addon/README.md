@@ -32,8 +32,9 @@ namespace.
    kubectl get addonreleases -A | grep vks-terminal
    ```
 
-This registers the catalog's tag `stable`. Each release moves the tag, and VKS offers the new
-version within about ten minutes, so nobody applies anything per release.
+This registers the catalog's tag `stable`. Each release moves the tag, and VKS lists the new
+version within about ten minutes, with nothing to apply on the Supervisor. A cluster that has the
+add-on keeps its version until it is [moved](#move-a-cluster-to-a-new-version).
 
 ## Turn it on for a cluster
 
@@ -60,6 +61,32 @@ editor may.
    ```
 
    The VKS Terminal page now says *installed* for the cluster and offers a terminal.
+
+## Move a cluster to a new version
+
+A cluster that has the add-on stays on its version when VKS lists a newer one, until the cluster's
+next Kubernetes upgrade. To move it now, in the cluster's vSphere Namespace:
+
+1. Pin the AddonInstall to the new version's AddonRelease (`kubectl get addonreleases -A | grep
+   vks-terminal` lists them). This moves every labelled cluster in the vSphere Namespace:
+
+   ```bash
+   kubectl patch addoninstall vks-terminal -n my-namespace --type=merge -p \
+     '{"spec":{"releaseFilter":{"ref":{"name":"vks-terminal.example.com.1.2.3","namespace":"vmware-system-vks-public"}}}}'
+   ```
+
+2. Check that the cluster's ConfigMap has the new version:
+
+   ```bash
+   kubectl get configmap my-cluster-vks-terminal -n my-namespace -o jsonpath='{.data.addonVersion}'
+   ```
+
+3. Remove the pin, so that clusters move again at their Kubernetes upgrades:
+
+   ```bash
+   kubectl patch addoninstall vks-terminal -n my-namespace --type=json \
+     -p '[{"op":"remove","path":"/spec/releaseFilter"}]'
+   ```
 
 ## Give groups rights in a cluster
 
@@ -165,6 +192,10 @@ Tested with VCF 9.1.2 and VKS 3.8.1:
   ClusterRoleBinding, and the cluster's vSphere Namespace had the ConfigMap, readable by a tenant
   user. With the bindings set to `[]`, the ClusterRoleBinding was gone within seconds and the add-on
   stayed Ready.
+- **A new version** (0.7.0 to 0.8.0): VKS listed 0.8.0 279 s after the release moved `stable`, with
+  nothing applied. A cluster on 0.7.0 stayed there (`UpgradePending` False) until its AddonInstall
+  was pinned to 0.8.0, as the Supervisor administrator. It then moved within seconds, and stayed on
+  0.8.0 once the pin was removed.
 
-Not tested yet: VKS picking up a moved `stable` tag, a cluster moving from one version to the next,
-and a binding for a group a real user is in.
+Not tested yet: a cluster moving at a Kubernetes upgrade, and a binding for a group a real user is
+in.
