@@ -5,25 +5,40 @@
 # build works in any VCF environment. The toolbox image comes from each cluster's vks-terminal
 # add-on. An installed plugin of the same name and vendor is replaced.
 #
-# Runs on macOS (bash 3.2) or Linux with curl, jq, unzip and zip. It talks only to VCF Automation's
-# provider API (/cloudapi/extensions/ui): the provider API token is exchanged for a short-lived
-# access token, kept in memory only.
+# Runs on macOS (bash 3.2) or Linux with curl, jq, openssl, unzip and zip. It talks to VCF
+# Automation's provider API (/cloudapi/extensions/ui), and to GitHub only to download a release's
+# plugin: the provider API token is exchanged for a short-lived access token, kept in memory only.
+#
+# A release's copy also runs piped from curl, as the quickstart shows:
+#   curl -fsSL .../releases/latest/download/install-plugin | bash -s -- --vcfa URL --all-orgs
+# Its questions therefore read the terminal (/dev/tty), not stdin, and everything is in main, run
+# on the last line, so that a download cut short runs nothing.
+main() {
 set -euo pipefail
+
+# The version of the GitHub release this copy came with; the release sets it. A copy from the
+# repository has none and uses the repository's VERSION.
+release_version=
+releases=https://github.com/b-team-hq/vks-terminal/releases/download
 
 usage() {
   cat <<'EOF'
-usage: install-plugin --vcfa URL (--org ORG ... | --all-orgs) [options] PLUGIN_ZIP
+usage: install-plugin --vcfa URL (--org ORG ... | --all-orgs) [options] [PLUGIN_ZIP]
        install-plugin --vcfa URL --remove [PLUGIN_ZIP]
 
   --vcfa URL            VCF Automation address, e.g. https://vcfa.example.com
   --org ORG             publish the plugin to this organization (repeatable)
   --all-orgs            publish it to every organization
-  --ca FILE             PEM CA certificate(s) for VCF Automation, if it is not signed by a public CA:
-                        this script trusts them, and toolbox pods install them
+  --ca FILE             PEM CA certificate(s) VCF Automation's certificate is signed by. Without it,
+                        the script takes the root CA that VCF Automation sends: at once if this
+                        machine trusts VCF Automation, otherwise after showing its fingerprint and
+                        asking. The script trusts the CA, and toolbox pods install it
   --pod-vcfa URL        VCF Automation address for toolbox pods (default: the address of the portal
                         the terminal was opened from)
   --resolve HOST:443:IP pass to curl, for a machine that cannot resolve the VCF Automation name
   --remove              delete the plugin (named by PLUGIN_ZIP, or VKS Terminal)
+  PLUGIN_ZIP            the plugin (default: this version's, downloaded from its GitHub release and
+                        checked against the release's SHA256SUMS)
 
 The provider API token is asked for without echo; or set VCFA_PROVIDER_TOKEN. A script that
 already holds an access token from VCF Automation for that API token can set VCFA_ACCESS_TOKEN
@@ -32,10 +47,13 @@ EOF
 }
 die() { echo "install-plugin: $*" >&2; exit 1; }
 info() { echo "==> $*" >&2; }
-for c in curl jq unzip zip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
+for c in curl jq openssl unzip zip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+# Whether there is a terminal to ask: stdin is the script itself when it is piped from curl.
+terminal() { { : </dev/tty; } 2>/dev/null; }
 
 vcfa=; ca=; pod_vcfa=; zipfile=; mode=install; all_orgs=
-orgs=(); curlopts=(--proto '=https')
+orgs=(); resolves=(); curlopts=(--proto '=https')
 val() { [ "$2" != - ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -44,7 +62,7 @@ while [ $# -gt 0 ]; do
     --all-orgs) all_orgs=1 ;;
     --ca) val "$1" "${2:-}"; ca=$2; shift ;;
     --pod-vcfa) val "$1" "${2:-}"; pod_vcfa=${2%/}; shift ;;
-    --resolve) val "$1" "${2:-}"; curlopts+=(--resolve "$2"); shift ;;
+    --resolve) val "$1" "${2:-}"; curlopts+=(--resolve "$2"); resolves+=("$2"); shift ;;
     --remove) mode=remove ;;
     -h|--help) usage; exit 0 ;;
     -*) usage >&2; exit 2 ;;
@@ -59,8 +77,67 @@ for v in "${orgs[@]+"${orgs[@]}"}"; do
   [[ $v =~ ^[A-Za-z0-9._:/@+-]*$ ]] || die "unexpected characters in '$v'"
 done
 if [ "$mode" = install ]; then
-  [ -n "$zipfile" ] || die "which plugin? (build it with npm run build)"
   [ ${#orgs[@]} -gt 0 ] || [ -n "$all_orgs" ] || die "publish to which organizations? (--org ORG or --all-orgs)"
+fi
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+
+# --- The plugin: PLUGIN_ZIP, or this version's from its GitHub release -----------------------------
+if [ "$mode" = install ] && [ -z "$zipfile" ]; then
+  v=$release_version
+  [ -n "$v" ] || v=$(cat "$(dirname "$0")/../VERSION" 2>/dev/null) || true
+  [ -n "$v" ] || die "which plugin? (give its zip, or use the install-plugin of a GitHub release)"
+  info "Downloading VKS Terminal $v from its GitHub release"
+  for f in "vks-terminal-$v.zip" SHA256SUMS; do
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o "$work/$f" "$releases/v$v/$f" ||
+      die "could not download $f from $releases/v$v"
+  done
+  want=$(awk -v f="vks-terminal-$v.zip" '$2 == f || $2 == "*" f {print $1}' "$work/SHA256SUMS")
+  [ -n "$want" ] && [ "$want" = "$(sha256 "$work/vks-terminal-$v.zip")" ] ||
+    die "vks-terminal-$v.zip does not match the release's SHA256SUMS"
+  zipfile=$work/vks-terminal-$v.zip
+fi
+
+# --- The CA: --ca, or the root CA VCF Automation sends ----------------------------------------------
+if [ -z "$ca" ]; then
+  hostport=${vcfa#https://}; host=${hostport%%:*}; port=443
+  [ "$hostport" = "$host" ] || port=${hostport#*:}
+  connect=$host:$port
+  for r in "${resolves[@]+"${resolves[@]}"}"; do
+    case $r in "$host:$port:"*) connect=${r#"$host:$port:"}:$port ;; esac
+  done
+  openssl s_client -connect "$connect" -servername "$host" -showcerts </dev/null 2>/dev/null |
+    awk -v d="$work" '/-----BEGIN CERTIFICATE-----/ {n++; f = d "/sent." n ".pem"} f {print > f} /-----END CERTIFICATE-----/ {f = ""}'
+  [ -f "$work/sent.1.pem" ] || die "could not read VCF Automation's certificate from $connect"
+  root=
+  for f in "$work"/sent.*.pem; do
+    if openssl verify -CAfile "$f" "$f" >/dev/null 2>&1; then root=$f; fi   # self-signed: the root
+  done
+  trusted=
+  if curl -s -o /dev/null --max-time 30 "${curlopts[@]}" "$vcfa/"; then trusted=1; fi
+  if [ -n "$root" ]; then
+    subject=$(openssl x509 -in "$root" -noout -subject | sed 's/^subject= *//')
+    fingerprint=$(openssl x509 -in "$root" -noout -fingerprint -sha256 | sed 's/^[^=]*=//')
+    if [ -n "$trusted" ]; then
+      info "VCF Automation's certificate is signed by $subject, which this machine trusts"
+    else
+      terminal || die "this machine does not trust VCF Automation's certificate. Its root CA is $subject, SHA-256 fingerprint $fingerprint: once you have checked that, pass the CA with --ca FILE, or run this script in a terminal and answer yes"
+      {
+        echo "This machine does not trust VCF Automation's certificate. VCF Automation sends its root CA:"
+        echo "  $subject"
+        echo "  SHA-256 fingerprint $fingerprint"
+        echo "Check the fingerprint against the CA your browser shows for $host, or ask whoever runs your CA."
+        printf 'Trust this CA, here and in toolbox pods? [y/N] '
+      } >&2
+      IFS= read -r answer </dev/tty
+      case $answer in [Yy] | [Yy][Ee][Ss]) ;; *) die "CA not trusted: pass it with --ca FILE" ;; esac
+    fi
+    ca=$work/ca.pem
+    cp "$root" "$ca"
+  elif [ -n "$trusted" ]; then
+    info "VCF Automation sends no root CA, and this machine trusts its certificate: taken for a public CA, which toolbox pods trust too (if it is not, pass the CA with --ca FILE)"
+  else
+    die "this machine does not trust VCF Automation's certificate, and VCF Automation does not send its root CA: pass the CA with --ca FILE"
+  fi
 fi
 if [ -n "$ca" ]; then
   if ! [ -r "$ca" ] || ! grep -q 'BEGIN CERTIFICATE' "$ca"; then die "--ca $ca is not a PEM certificate file"; fi
@@ -76,7 +153,6 @@ fi
 plugin_name=$(jq -r .name <<<"$manifest")
 vendor=$(jq -r .vendor <<<"$manifest")
 
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 accept='application/json;version=9.1.0'
 # http METHOD URL [curl args]: the body goes to $work/body, headers to $work/headers, the status to $work/code
 http() {
@@ -108,9 +184,9 @@ if [ -n "${VCFA_ACCESS_TOKEN:-}" ]; then
 else
   token=${VCFA_PROVIDER_TOKEN:-}
   if [ -z "$token" ]; then
-    [ -t 0 ] || die "set VCFA_PROVIDER_TOKEN or run this in a terminal"
+    terminal || die "set VCFA_PROVIDER_TOKEN or run this in a terminal"
     printf 'VCF Automation provider API token (input hidden): ' >&2
-    IFS= read -rs token; echo >&2
+    IFS= read -rs token </dev/tty; echo >&2
   fi
   [ -n "$token" ] || die "no API token"
   http POST "$vcfa/oauth/provider/token" -H 'Accept: application/json' \
@@ -176,3 +252,5 @@ else
   info "Published $plugin_name to ${orgs[*]}"
 fi
 echo "Installed $plugin_name ($id). Users find it in the portal's navigation; a portal that was open needs a reload."
+}
+main "$@"

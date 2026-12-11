@@ -1,0 +1,35 @@
+#@ load("@ytt:data", "data")
+#! The add-on on every VKS cluster, in every vSphere Namespace, now and later, except a cluster
+#! labelled vks-terminal=disabled, at this service's version. VKS accepts crossNamespaceSelection: Allowed only in
+#! vmware-system-vks-public, which a vSphere administrator may not write AddonInstalls to, and in a
+#! Supervisor Service's own namespace: hence this service.
+#!
+#! A vSphere Namespace must not have an AddonInstall of its own for the add-on as well: VKS would
+#! report a conflict for its clusters. install-addon refuses to install this service while one exists.
+---
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonInstall
+metadata:
+  name: vks-terminal
+  labels:
+    app.kubernetes.io/name: vks-terminal
+spec:
+  addonRef:
+    name: vks-terminal
+    namespace: vmware-system-vks-public
+  crossNamespaceSelection: Allowed
+  #! This release's AddonRelease, and no other. Without the pin, a cluster would take whichever
+  #! release VKS lists first while it reads the catalog, and keep it until its next Kubernetes
+  #! upgrade. With it, upgrading the service moves every cluster to the new version.
+  releaseFilter:
+    ref:
+      name: #@ data.values.release
+      namespace: vmware-system-vks-public
+  #! The add-on comes off a cluster that is labelled vks-terminal=disabled later.
+  stopMatchingBehavior: Delete
+  clusters:
+    - selector:
+        matchExpressions:
+          - key: vks-terminal
+            operator: NotIn
+            values: [disabled]

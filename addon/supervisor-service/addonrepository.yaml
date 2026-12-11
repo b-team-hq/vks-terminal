@@ -1,0 +1,35 @@
+#@ load("@ytt:data", "data")
+#@ load("@ytt:json", "json")
+#! The add-on catalog's registration, as ../supervisor/addonrepository.yaml has it for the
+#! per-vSphere-Namespace install, but without a namespace: the Supervisor puts both objects in the
+#! service's own Kubernetes namespace, where VKS reconciles them too. Nothing in them names a version,
+#! so an upgrade of the service leaves them as they are (VKS refuses any update to an AddonRepository
+#! in use).
+#@ name = "vks-terminal"
+#@ offerings = {"repositoryVersion": "1.0.0", "packages": {data.values.package: {"versions": []}}}
+---
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonRepository
+metadata:
+  name: #@ name
+  labels:
+    app.kubernetes.io/name: vks-terminal
+  annotations:
+    addons.kubernetes.vmware.com/package-offerings: #@ json.encode(offerings)
+spec:
+  targetRepositoryName: #@ name
+  version: "1.0.0"
+  fetch:
+    imgpkgBundle:
+      imageURL: #@ data.values.catalog
+---
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonRepositoryInstall
+metadata:
+  name: #@ name
+  labels:
+    app.kubernetes.io/name: vks-terminal
+spec:
+  addonRepositoryRef:
+    name: #@ name
+    namespace: #@ data.values.namespace

@@ -36,6 +36,29 @@ in the vSphere Namespace can reach another user's pod with kubectl, and what it 
 `assets/config.json` holds the CA certificate and, if given, VCF Automation's address for pods. The
 plugin's files are served only to signed-in users of the organizations it is published to.
 
+That CA is what toolbox pods trust VCF Automation by. `install-plugin` takes it from `--ca`, or
+from the chain VCF Automation sends: at once when the installing machine already trusts that
+chain, otherwise only after the administrator has seen the root CA's name and SHA-256 fingerprint
+and answered yes. Without `--ca`, the check is the administrator's: a machine between them and VCF
+Automation at that moment could offer its own CA. Pass `--ca` where that matters.
+
+## The add-on's installer
+
+`install-addon` signs in as a vSphere administrator, to vCenter and to the Supervisor. It reads the
+password without echo, or from `VSPHERE_PASSWORD`, and gives it to curl through a process
+substitution, never on a command line. It ends its vCenter session when it exits.
+
+It trusts vCenter and the Supervisor by the machine's CAs, by `--ca`, or by the root CA in
+vCenter's own CA list (`/certs/download.zip`). That last one it uses at once when the machine
+already trusts vCenter; otherwise only after the administrator has seen the CA's name and SHA-256
+fingerprint and answered yes, which `--yes` does not answer. As with `install-plugin`, pass `--ca`
+where a machine in the middle matters.
+
+The Supervisor Service it installs is not signed, so vCenter installs it only as unverified, after
+the administrator has said yes. What it applies on the Supervisor is the release's
+`supervisor-service.yaml`, checked against the release's `SHA256SUMS`: the catalog's registration
+and one AddonInstall, and no container images.
+
 ## What runs in the pod
 
 - **Built once, checked, never downloaded at start.** The toolbox image's CLIs are pinned by

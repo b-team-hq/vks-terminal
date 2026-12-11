@@ -163,7 +163,11 @@ jobs:
           persist-credentials: false
       - name: Install ytt, kbld, imgpkg and kctrl
         uses: ./.github/actions/carvel
-      - name: Render this version and the Supervisor's registration
+      - name: Check install-addon
+        run: |
+          shellcheck install-addon
+          bash install-addon --help > /dev/null
+      - name: Render this version, the Supervisor's registration and the Supervisor Service
         run: |
           make render DOMAIN=example.com PULL=registry.example.com
           make supervisor DOMAIN=example.com PULL=registry.example.com
