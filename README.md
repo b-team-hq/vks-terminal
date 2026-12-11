@@ -10,115 +10,51 @@ user, k9s, and kubectl get nodes](docs/images/vks-terminal.gif)
 
 ## Quickstart
 
-Two commands, by two administrators, and VKS Terminal is on for every VKS cluster. Nothing is
-built, and nothing is done per vSphere Namespace or per cluster. It suits an environment where:
+Needs VCF 9.1.2 or later with VKS 3.7 or later, and a Supervisor and clusters that can pull from
+`ghcr.io`.
 
-- VCF is 9.1.2 or later, and the Supervisor runs VKS 3.7 or later, which accepts add-on catalogs
-  other than its own.
-- A vSphere administrator may accept a Supervisor Service that is not signed (below).
-- The Supervisor and the VKS clusters can pull from `ghcr.io`, where the add-on's catalog and the
-  toolbox images are.
-- Toolbox pods reach VCF Automation at the address browsers use.
-
-Otherwise, see [Other ways to set it up](#other-ways-to-set-it-up).
-
-> **One way per Supervisor.** A Supervisor gets the add-on either from the quickstart's Supervisor
-> Service, for every cluster, or from the [per-vSphere-Namespace install](#other-ways-to-set-it-up),
-> never both. With both, VKS marks each cluster that both select as a conflict, and neither way
-> alone sets the cluster's version or takes the add-on off it. `install-addon` looks at the
-> Supervisor before it changes anything, and stops, changing nothing, if the Supervisor has the
-> other way. `install-addon --status` shows which way a Supervisor has;
-> [Switch ways](#switch-ways) says how to change it.
-
-1. A vSphere administrator, such as administrator@vsphere.local:
+1. A vSphere administrator turns the add-on on for every VKS cluster:
 
    ```bash
    curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash
    ```
 
-   It asks for vCenter's address, the user and the password, downloads the release's Supervisor
-   Service, adds it to vCenter's Supervisor Services and installs it on the Supervisor. The service
-   registers the add-on's catalog and turns the add-on on for every VKS cluster, in every vSphere
-   Namespace, now and later. A cluster labelled `vks-terminal=disabled` is left out:
-
-   ```bash
-   kubectl label cluster my-cluster -n my-namespace vks-terminal=disabled
-   ```
-
-   The service is not signed, so vCenter installs it only once it is accepted as unverified, as
-   the vSphere Client also asks; the script asks before it changes anything. The service holds no
-   container images: only the registration and one AddonInstall. If this machine does not trust
-   vCenter's certificate, the script shows the root CA from vCenter's own CA list (vCenter's VMCA,
-   unless it was replaced), with its fingerprint, and asks whether to trust it. With more than one
-   Supervisor, it asks which; run it once for each.
-
-   Every cluster runs the service's version. Running the command again after a later release
-   upgrades the service, and every cluster moves to that version.
-
-2. A provider administrator, with a
-   [provider API token](portal/README.md#before-you-start):
+2. A provider administrator installs the portal plugin:
 
    ```bash
    curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash
    ```
 
-   It asks for VCF Automation's address, the token, and which organizations to publish to: press
-   Enter for every one. It downloads the release's plugin, installs it and publishes it. If this
-   machine does not trust VCF Automation's certificate (VCF signs it with vCenter's VMCA unless it
-   was replaced), the script shows the root CA that VCF Automation sends, with its fingerprint, and
-   asks whether to trust it. Toolbox pods then trust it too.
-
 3. Users reload the tenant portal and [open a terminal](#open-a-terminal).
 
-To read a script before it runs, download it and run it with `bash install-addon` or
-`bash install-plugin`. Options answer the questions in advance, for scripts: such as
-`bash -s -- --vcenter vcenter.example.com --every-cluster` after the pipe. `--help` lists them.
+Each script asks for what it needs, and asks before it changes anything. To leave a cluster out,
+label it `vks-terminal=disabled`.
+
+> **One way per Supervisor.** Use the quickstart or the
+> [per-vSphere-Namespace way](#other-ways-to-set-it-up) on a Supervisor, never both.
+> `install-addon` refuses to add one where the other is.
 
 ## Other ways to set it up
 
-Instead of the quickstart's Supervisor Service, a Supervisor can have the per-vSphere-Namespace
-install: the add-on's catalog is registered, and each vSphere Namespace turns the add-on on for its
-clusters labelled `vks-terminal=enabled`. It suits an environment that wants the add-on only on
-chosen clusters, or does not accept an unsigned Supervisor Service. Some environments need other
-parts changed too: the catalog and images in their own registry, the plugin for some organizations
-only, or a CA given as a file. The parts come from a
-[GitHub release](https://github.com/b-team-hq/vks-terminal/releases): use the parts of one version
-together.
+The per-vSphere-Namespace way turns the add-on on only for chosen clusters, and installs no
+unsigned Supervisor Service:
 
-| Step | Who | What | How |
-| --- | --- | --- | --- |
-| 1 | A vSphere administrator, once per Supervisor | Offer the add-on to every vSphere Namespace | `install-addon --per-namespace`, or [by hand](addon/README.md#offer-the-add-on-to-every-vsphere-namespace) |
-| 2 | A provider administrator | Install the portal plugin | [Install the plugin](portal/README.md#install-the-plugin) |
-| 3 | Whoever manages a cluster, once per cluster | Turn the add-on on for the cluster | [Turn it on for a cluster](addon/README.md#turn-it-on-for-a-cluster) |
+| Step | Who | How |
+| --- | --- | --- |
+| 1 | A vSphere administrator, once per Supervisor | `install-addon --per-namespace` |
+| 2 | A provider administrator | [Install the plugin](portal/README.md#install-the-plugin) |
+| 3 | Whoever manages a cluster | [Turn it on for the cluster](addon/README.md#turn-it-on-for-a-cluster) |
 
-The same one-way rule holds: `install-addon --per-namespace` stops, changing nothing, on a
-Supervisor that has the quickstart's Supervisor Service. Applying the files by hand checks nothing,
-so run `install-addon --status` first.
-
-The toolbox images are published with each release, so nobody builds them to set up. The
-Supervisor and the clusters need to reach the registry they are in.
-
-### Switch ways
-
-To move a Supervisor from one way to the other, take the one it has off first:
-
-```bash
-curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash -s -- --remove
-```
-
-It lists what it will delete and asks. Taking the Supervisor Service off takes the add-on off every
-cluster; taking the per-vSphere-Namespace install off deletes the registration and every vSphere
-Namespace's AddonInstall for the add-on. Clusters have no add-on until the other way is installed.
-Toolbox pods and the plugin are not touched, but a terminal works again only once the cluster has
-the add-on.
+To switch ways, remove the current one first with `install-addon --remove`. Piped from curl, options
+go after `bash -s --`; `--help` lists them. [addon/README.md](addon/README.md) has the details,
+including using your own registry.
 
 ## Open a terminal
 
 1. In the tenant portal, open **VKS Terminal**, at the top of Build & Deploy > Services.
-2. Find the cluster. Its **vks-terminal add-on** column must say *installed*. If it does not, the
-   cluster may be new (VKS adds the add-on within minutes), labelled `vks-terminal=disabled`, or on
-   a Supervisor with the [per-vSphere-Namespace install](#other-ways-to-set-it-up), where whoever
-   manages the cluster [turns it on](addon/README.md#turn-it-on-for-a-cluster).
+2. Find the cluster. Its **vks-terminal add-on** column must say *installed*. If not, the cluster
+   may be new (give it a few minutes), labelled `vks-terminal=disabled`, or need
+   [turning on](addon/README.md#turn-it-on-for-a-cluster).
 3. Click **Open terminal**. The first time, the page creates your toolbox pod, which takes a few
    seconds.
 4. Check that you are yourself in the cluster:
