@@ -1,0 +1,42 @@
+# Builds and tests the VKS toolbox images with podman: one per Kubernetes minor version (each set in
+# clis/), tagged with it and VKS Terminal's version (../VERSION), such as vks-terminal:1.36-0.6.0.
+#
+#   make                build vks-terminal-auth (../auth), then every image with it
+#   make test           start each image as a VKS Terminal pod starts it, and check it (tests/run)
+#   make 1.36           build one image; make test-1.36 tests it
+#
+# Variables, on the command line or in the environment:
+#   REPOSITORY   the images' repository, such as registry.example.com/vks-terminal/vks-terminal
+#                (default vks-terminal)
+#   KUBERNETES   the Kubernetes minor versions (default: every set in clis/)
+#   AUTH_IMAGE   a vks-terminal-auth image to use instead of building ../auth, such as a release's,
+#                by digest
+
+REPOSITORY ?= vks-terminal
+KUBERNETES ?= $(sort $(notdir $(wildcard clis/[0-9]*)))
+VERSION := $(shell cat ../VERSION)
+
+# Without AUTH_IMAGE, the images carry vks-terminal-auth built from this checkout.
+ifdef AUTH_IMAGE
+AUTH :=
+else
+AUTH := auth
+AUTH_IMAGE := localhost/vks-terminal-auth:$(VERSION)
+endif
+
+BUILDS := $(KUBERNETES)
+TESTS := $(addprefix test-,$(KUBERNETES))
+.PHONY: build test auth $(BUILDS) $(TESTS)
+
+build: $(BUILDS)
+test: $(TESTS)
+
+auth:
+	$(MAKE) -C ../auth
+
+$(BUILDS): $(AUTH)
+	podman build --platform linux/amd64 --build-arg AUTH_IMAGE=$(AUTH_IMAGE) --build-arg VERSION=$(VERSION) \
+	  --build-arg KUBERNETES=$@ -t $(REPOSITORY):$@-$(VERSION) .
+
+$(TESTS): test-%:
+	tests/run $(REPOSITORY):$*-$(VERSION) $*
