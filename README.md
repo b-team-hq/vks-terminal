@@ -35,8 +35,8 @@ Supervisor and the clusters need to reach the registry they are in.
 
 kubectl's current context, `portal:<cluster>`, is the cluster; `portal:<vSphere Namespace>` is its
 vSphere Namespace. Both work while the terminal is connected and for up to an hour after.
-`toolbox-info` lists every tool. Leaving the page keeps your shell running: open the terminal again
-to return to it.
+`toolbox-info` lists every tool and its version (`toolbox-info -o json` for scripts). Leaving the
+page keeps your shell running: open the terminal again to return to it.
 
 ## Versions
 
