@@ -3,6 +3,7 @@
 * text=auto eol=lf
 
 # Never converted.
+*.gif binary
 *.gz  binary
 *.png binary
 *.zip binary

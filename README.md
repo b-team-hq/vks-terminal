@@ -5,6 +5,9 @@ picks a cluster, and gets a shell with kubectl, helm, k9s and the cluster's othe
 act as the signed-in user, through the portal session: no API token and no administrator
 kubeconfig. © Broadcom, under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
+![Opening VKS Terminal from the tenant portal, then kubectl auth whoami showing the signed-in
+user, k9s, and kubectl get nodes](docs/images/vks-terminal.gif)
+
 ## Set it up
 
 Three steps, in this order. The parts come from a
