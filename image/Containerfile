@@ -20,19 +20,21 @@ ARG AUTH_IMAGE
 # noble-updates and noble-security pockets, so every rebuild takes Ubuntu's security fixes.
 FROM ${UBUNTU} AS os
 # Chisel, and the chisel-releases commit whose slice definitions it cuts, pinned by their digests.
+# Each download is checked against its digest before it is unpacked. (Not with ADD --checksum, which
+# Podman 4.9, Ubuntu 24.04's, does not have.)
 ARG CHISEL_VERSION=v1.5.1
 ARG CHISEL_SHA384=89612f46de83e850aae11fca26a32a22cc2964891f2cc538211b906787d2b83e4496fa203a5074e06a9932f1fbe84a73
 ARG RELEASES_COMMIT=c4cf1e9df3801c8df1e5714f386a599e0e50cb20
 ARG RELEASES_SHA256=a6216d7ded9245ddd65e1dff11e6bf98e40144dc6ced2265ad7ca2a62b77afce
 # What this stage runs on: CA certificates for Chisel's downloads, jq and zstd for dpkg-status.
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates jq zstd
-ADD --checksum=sha384:${CHISEL_SHA384} \
-    https://github.com/canonical/chisel/releases/download/${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_amd64.tar.gz \
+ADD https://github.com/canonical/chisel/releases/download/${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_amd64.tar.gz \
     /build/chisel.tgz
-RUN tar -xzf /build/chisel.tgz -C /usr/local/bin chisel
-ADD --checksum=sha256:${RELEASES_SHA256} \
-    https://github.com/canonical/chisel-releases/archive/${RELEASES_COMMIT}.tar.gz /build/releases.tgz
-RUN mkdir /build/releases && tar -xzf /build/releases.tgz -C /build/releases --strip-components=1
+RUN echo "${CHISEL_SHA384}  /build/chisel.tgz" | sha384sum -c - \
+ && tar -xzf /build/chisel.tgz -C /usr/local/bin chisel
+ADD https://github.com/canonical/chisel-releases/archive/${RELEASES_COMMIT}.tar.gz /build/releases.tgz
+RUN echo "${RELEASES_SHA256}  /build/releases.tgz" | sha256sum -c - \
+ && mkdir /build/releases && tar -xzf /build/releases.tgz -C /build/releases --strip-components=1
 # Our own slice definitions, for the packages chisel-releases does not define (dtach, bash-completion).
 COPY os/slices/ /build/releases/slices/
 RUN mkdir /rootfs && chisel cut --release /build/releases --root /rootfs \
@@ -77,9 +79,9 @@ FROM ${UBUNTU} AS clis
 ARG AQUA_VERSION=v2.66.1
 ARG AQUA_SHA256=1cd648c1835dcdfc60d935a169993f55551cfb948a0f5a442af5b51f2a28a8d1
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates
-ADD --checksum=sha256:${AQUA_SHA256} \
-    https://github.com/aquaproj/aqua/releases/download/${AQUA_VERSION}/aqua_linux_amd64.tar.gz /build/aqua.tgz
-RUN tar -xzf /build/aqua.tgz -C /usr/local/bin aqua
+ADD https://github.com/aquaproj/aqua/releases/download/${AQUA_VERSION}/aqua_linux_amd64.tar.gz /build/aqua.tgz
+RUN echo "${AQUA_SHA256}  /build/aqua.tgz" | sha256sum -c - \
+ && tar -xzf /build/aqua.tgz -C /usr/local/bin aqua
 # clis/aqua-policy.yaml lets aqua install the packages of clis/aqua-registry.yaml (antctl, kctrl).
 COPY clis/ /build/clis/
 ENV AQUA_POLICY_CONFIG=/build/clis/aqua-policy.yaml NO_COLOR=1
