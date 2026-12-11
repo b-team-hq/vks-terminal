@@ -1,0 +1,56 @@
+#!/bin/bash
+# toolbox-start: the toolbox container's command (PID 1). Everything is in the image already, so it
+# only prepares what the pod needs, prints "vks-terminal: ready", which the VKS Terminal page waits
+# for, and stays up for kubectl exec. The root filesystem may be read-only: the pod mounts writable
+# volumes at /var/lib/vks-terminal, /home/toolbox and /tmp.
+set -u
+state=/var/lib/vks-terminal
+settings=${VKS_TERMINAL_ENV:-/opt/vks-terminal/vks-terminal.env}
+
+main() {
+  if ! check_volumes; then
+    echo "vks-terminal: $state, $HOME and /tmp must be writable (the pod mounts emptyDir volumes there)" >&2
+    echo "vks-terminal: install failed"
+    stay
+  fi
+  write_ca_bundle
+  set_up_kubectl
+  echo "vks-terminal: ready"
+  stay
+}
+
+# The writable volumes are there: the state, the kubeconfig's directory and the shells' sockets.
+check_volumes() {
+  mkdir -p "$state" "$HOME/.kube" /tmp/vks-terminal 2>/dev/null &&
+    touch "$state/.writable" 2>/dev/null && rm -f "$state/.writable"
+}
+
+# The CA bundle every Go CLI uses (SSL_CERT_FILE): the image's public CAs, plus the toolbox CA
+# (ca.crt next to the settings) when the pod has one.
+write_ca_bundle() {
+  local ca
+  ca=$(dirname "$settings")/ca.crt
+  {
+    cat /etc/ssl/certs/ca-certificates.crt
+    if [ -s "$ca" ]; then cat "$ca"; fi
+  } > "$state/ca-certificates.crt.new" && mv -f "$state/ca-certificates.crt.new" "$state/ca-certificates.crt"
+}
+
+# In a pod made by the VKS Terminal page, which has settings: the kubectl contexts that act as the
+# user. vks-terminal-auth reads the settings and says what is wrong with them.
+set_up_kubectl() {
+  [ -r "$settings" ] || return 0
+  /usr/local/bin/vks-terminal-auth setup || echo "vks-terminal: note: vks-terminal-auth setup failed" >&2
+}
+
+# Stays up as PID 1. Bash, unlike sleep, reaps the processes handed to PID 1, such as the dtach shells
+# the page keeps (one per user), and exits at once when the pod is deleted.
+stay() {
+  trap 'exit 0' TERM INT
+  while :; do
+    sleep 3600 &
+    wait $!
+  done
+}
+
+main

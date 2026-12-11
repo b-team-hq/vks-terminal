@@ -1,0 +1,11 @@
+#@ load("@ytt:data", "data")
+#! For kctrl package repository release: where the catalog is pushed.
+---
+apiVersion: kctrl.carvel.dev/v1alpha1
+kind: PackageRepositoryBuild
+metadata:
+  name: vks-terminal-catalog
+spec:
+  export:
+    imgpkgBundle:
+      image: #@ data.values.push + "/vks-terminal/catalog"

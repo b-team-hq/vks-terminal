@@ -1,0 +1,83 @@
+// Keeps kubectl in the user's toolbox pod acting as the user: passes the user's portal session
+// token to the pod's `vks-terminal-auth token` (on its standard input, never in the address), when
+// the terminal connects and whenever the portal has renewed the token since. Once the page is gone,
+// the pod keeps the last token it was given until that expires (an hour at most).
+import { TOKEN_COMMAND } from './pod-commands';
+import { runExec } from './pod-exec';
+import { type Vcfa, type VsphereNamespace, message } from './vcfa';
+
+/** While connected, check this often whether the toolbox pod needs a newer session token. */
+export const TOKEN_CHECK_MS = 30_000;
+
+/**
+ * A session token that expires within this time is renewed through the portal before it is passed
+ * on.
+ */
+export const TOKEN_RENEW_MS = 5 * 60_000;
+
+/** After the toolbox pod refused a token, wait this long before giving it the same one again. */
+const TOKEN_RETRY_MS = 5 * 60_000;
+
+export class SessionTokenRelay {
+  /** The session token the toolbox pod has, and one it refused, with when. */
+  private tokenSent = '';
+  private tokenRefused = { token: '', at: 0 };
+  private tokenBusy = false;
+
+  /** REPORT gets why the pod's kubectl is not acting as the user, or '' once it is. */
+  constructor(
+    private readonly vcfa: Vcfa,
+    private readonly report: (note: string) => void,
+  ) {}
+
+  /** Forgets which token the pod has and which it refused, for a new connection. */
+  reset(): void {
+    this.tokenSent = '';
+    this.tokenRefused = { token: '', at: 0 };
+  }
+
+  /**
+   * Gives toolbox pod NAME the user's current session token, unless it has it already. A token
+   * that expires within renewMs is renewed through the portal first. CURRENT says whether the
+   * connection this is for is still the page's current one.
+   */
+  async send(
+    ns: VsphereNamespace,
+    name: string,
+    renewMs: number,
+    current: () => boolean,
+  ): Promise<void> {
+    if (this.tokenBusy) {
+      return;
+    }
+    this.tokenBusy = true;
+    let token = '';
+    try {
+      token = await this.vcfa.token(renewMs || undefined);
+      const refused = this.tokenRefused;
+      if (
+        !current() ||
+        token === this.tokenSent ||
+        (token === refused.token && Date.now() - refused.at < TOKEN_RETRY_MS)
+      ) {
+        return;
+      }
+      await runExec(this.vcfa.execUrl(ns, name, TOKEN_COMMAND, { tty: false }), `${token}\n`);
+      if (current()) {
+        this.tokenSent = token;
+        this.report('');
+      }
+    } catch (e) {
+      if (current()) {
+        this.tokenRefused = { token, at: Date.now() };
+        this.report(
+          `Could not pass your portal session to kubectl in your toolbox: ` +
+            `${message(e)}. ` +
+            '(A toolbox made by VKS Terminal 0.4 or older cannot take it: Recreate toolbox.)',
+        );
+      }
+    } finally {
+      this.tokenBusy = false;
+    }
+  }
+}

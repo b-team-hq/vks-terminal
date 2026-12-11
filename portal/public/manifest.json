@@ -1,0 +1,34 @@
+{
+  "urn": "urn:vcfa:plugin:vks-terminal",
+  "name": "VKS Terminal",
+  "containerVersion": "9.1.0",
+  "manifestVersion": "7.0.0",
+  "version": "0.7.0",
+  "scope": ["tenant"],
+  "permissions": [],
+  "description": "A terminal with kubectl, helm and k9s for each of your VKS clusters",
+  "vendor": "vks-terminal",
+  "license": "Apache-2.0",
+  "link": "https://techdocs.broadcom.com/us/en/vmware-cis/vcf.html",
+  "extensionPoints": [
+    {
+      "urn": "urn:vcfa:plugin:vks-terminal:primary-navigation",
+      "type": "navigation:primary",
+      "name": "%vks.terminal.name%",
+      "description": "%vks.terminal.description%",
+      "exposes": "Navigation",
+      "component": "ShellComponent",
+      "componentSelector": "vks-terminal-shell",
+      "route": "vks-terminal",
+      "icon": "assets/terminal.svg",
+      "iconShape": "vks-terminal",
+      "iconShapeSrc": "terminal.svg"
+    }
+  ],
+  "locales": {
+    "en": {
+      "vks.terminal.name": "VKS Terminal",
+      "vks.terminal.description": "A terminal with kubectl, helm and k9s for each of your VKS clusters"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+# Turns the vks-terminal add-on on for the clusters of one vSphere Namespace that carry the label
+# vks-terminal=enabled. Apply it once per vSphere Namespace, then label a cluster:
+#
+#   kubectl label cluster my-cluster vks-terminal=enabled
+#
+# Removing the label, or this AddonInstall, takes the add-on off the cluster again.
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonInstall
+metadata:
+  name: vks-terminal
+  namespace: my-namespace
+spec:
+  addonRef: {name: vks-terminal, namespace: vmware-system-vks-public}
+  # Only the clusters of this vSphere Namespace.
+  crossNamespaceSelection: Blocked
+  # The add-on comes off a cluster that loses the label.
+  stopMatchingBehavior: Delete
+  clusters:
+    - selector:
+        matchLabels: {vks-terminal: enabled}

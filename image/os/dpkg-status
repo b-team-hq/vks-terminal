@@ -1,0 +1,64 @@
+#!/bin/bash
+# dpkg-status ROOTFS: makes the Ubuntu packages in a chiselled root filesystem visible to
+# vulnerability scanners. Chisel records what it cut in its own manifest
+# (/var/lib/chisel/manifest.wall), which common scanners do not read yet. They do read the dpkg
+# database that Google's distroless images carry, which this writes from the manifest:
+#   /var/lib/dpkg/status.d/PACKAGE          the package's record
+#   /var/lib/dpkg/status.d/PACKAGE.md5sums  the files it put in the root filesystem
+# Runs in the image build's os stage, which has apt, jq and zstd; the image itself has no dpkg.
+set -euo pipefail
+root=$1
+manifest=$root/var/lib/chisel/manifest.wall
+out=$root/var/lib/dpkg/status.d
+
+main() {
+  [ -s "$manifest" ] || { echo "dpkg-status: no chisel manifest in $root" >&2; exit 1; }
+  mkdir -p "$out"
+  write_records
+  write_file_lists
+}
+
+# One record per package, with its control fields from apt's index of the same archive (notably
+# Source, which Ubuntu's security data is keyed on).
+write_records() {
+  local name version arch stanza n=0 bare=0
+  while IFS=$'\t' read -r name version arch; do
+    # The first stanza; awk reads to the end, so apt-cache never writes to a closed pipe.
+    stanza=$(apt-cache show "$name=$version" 2>/dev/null | awk 'NF == 0 {done = 1} !done') || stanza=""
+    if [ -n "$stanza" ]; then
+      printf '%s\n' "$stanza" | control_fields > "$out/$name"
+    else
+      # Not in apt's index (should not happen: both read the same archive); the record still names
+      # the package and its exact version.
+      printf 'Package: %s\nStatus: install ok installed\nArchitecture: %s\nVersion: %s\n' \
+        "$name" "$arch" "$version" > "$out/$name"
+      bare=$((bare + 1))
+    fi
+    n=$((n + 1))
+  done < <(zstd -dc "$manifest" | jq -r 'select(.kind == "package") | [.name, .version, .arch] | @tsv')
+  echo "dpkg-status: $n package records ($bare without apt's control fields)"
+}
+
+# The fields of an apt stanza that a package record keeps: Package, the Status that marks it
+# installed, the fields that identify it, and last the first line of its Description.
+control_fields() {
+  awk '/^Package:/ {print; print "Status: install ok installed"; next}
+       /^(Priority|Section|Installed-Size|Maintainer|Architecture|Multi-Arch|Source|Version):/ {print}
+       /^Description:/ && description == "" {description = $0}
+       END {if (description != "") print description}'
+}
+
+# Which files belong to which package: scanners then know that /usr/bin/jq is Ubuntu's patched jq
+# package, not an unknown jq binary to match against upstream jq's vulnerabilities. A file's package
+# is the one of the slice that cut it.
+write_file_lists() {
+  local path slice files=0
+  while IFS=$'\t' read -r path slice; do
+    [ -f "$root$path" ] && [ ! -L "$root$path" ] || continue
+    printf '%s  %s\n' "$(md5sum < "$root$path" | cut -d' ' -f1)" "${path#/}" >> "$out/${slice%%_*}.md5sums"
+    files=$((files + 1))
+  done < <(zstd -dc "$manifest" | jq -r 'select(.kind == "path" and .sha256 != null) | [.path, .slices[0]] | @tsv')
+  echo "dpkg-status: $files files listed"
+}
+
+main

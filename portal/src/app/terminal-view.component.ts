@@ -1,0 +1,346 @@
+import {
+  AfterViewInit,
+  Component,
+  ElementRef,
+  OnDestroy,
+  ViewChild,
+  ViewEncapsulation,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
+import { FitAddon } from '@xterm/addon-fit';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
+import { Terminal } from '@xterm/xterm';
+import type { Target } from './cluster-list.component';
+import { shellCommand, shellName } from './pod-commands';
+import { CloseInfo, ExecSession } from './pod-exec';
+import { SessionTokenRelay, TOKEN_CHECK_MS, TOKEN_RENEW_MS } from './session-token';
+import { Progress, ToolboxPod } from './toolbox-pod';
+import { Vcfa, VsphereNamespace, message } from './vcfa';
+
+/**
+ * preparing: making the toolbox ready, or connecting; connected; stopped: waiting for Reconnect
+ * (the connection closed, or the toolbox was removed); failed: as stopped, after an error.
+ */
+type State = 'preparing' | 'connected' | 'stopped' | 'failed';
+
+/** Reconnect by itself this many times in a row after a dropped connection. */
+const AUTO_RECONNECTS = 3;
+
+/**
+ * After the terminal changes size, wait this long for it to settle before reconnecting at the new
+ * size.
+ */
+const RESIZE_SETTLE_MS = 500;
+
+/** Thrown to end a run that a newer run (or leaving the page) replaced. */
+class Superseded extends Error {}
+
+@Component({
+  selector: 'vks-terminal-view',
+  // xterm.js styles its own elements by class, so its stylesheet must not be scoped.
+  encapsulation: ViewEncapsulation.None,
+  styleUrls: ['../../node_modules/@xterm/xterm/css/xterm.css', './terminal-view.component.css'],
+  template: `
+    <div class="vks-term-bar">
+      <button type="button" class="btn btn-sm btn-link"
+        (click)="back.emit()">&larr; All clusters</button>
+      <h3>{{ target().cluster.name }}
+        <small>vSphere Namespace {{ target().ns.name }}, project {{ target().ns.project }}</small>
+      </h3>
+      <span class="vks-term-actions">
+        <button type="button" class="btn btn-sm btn-outline"
+          [disabled]="state() !== 'stopped' && state() !== 'failed'"
+          (click)="start('open')">Reconnect</button>
+        <button type="button" class="btn btn-sm btn-outline" [disabled]="state() === 'preparing'"
+          [title]="recreateTitle" (click)="start('recreate')">Recreate toolbox</button>
+        <button type="button" class="btn btn-sm btn-danger-outline"
+          [disabled]="state() === 'preparing'" title="Delete your toolbox pod and its ConfigMap"
+          (click)="remove()">Remove toolbox</button>
+      </span>
+    </div>
+    @if (status()) {
+      <div class="alert alert-sm" [class.alert-danger]="state() === 'failed'"
+        [class.alert-info]="state() !== 'failed'" role="alert">
+        <div class="alert-items">
+          <div class="alert-item static"><span class="alert-text">{{ status() }}</span></div>
+        </div>
+      </div>
+    }
+    @if (tokenNote()) {
+      <div class="alert alert-sm alert-warning" role="alert">
+        <div class="alert-items">
+          <div class="alert-item static"><span class="alert-text">{{ tokenNote() }}</span></div>
+        </div>
+      </div>
+    }
+    <div #screen class="vks-term-screen"></div>
+  `,
+})
+export class TerminalViewComponent implements AfterViewInit, OnDestroy {
+  readonly target = input.required<Target>();
+  readonly back = output<void>();
+  private readonly vcfa = inject(Vcfa);
+  readonly state = signal<State>('preparing');
+  readonly status = signal('');
+  readonly recreateTitle =
+    'Delete your toolbox pod and create it again with the current settings (files in it are lost)';
+  /**
+   * Why kubectl context portal:<vSphere Namespace> in the toolbox pod is not current, if it is not.
+   */
+  readonly tokenNote = signal('');
+  @ViewChild('screen', { static: true }) private screen!: ElementRef<HTMLElement>;
+  private term!: Terminal;
+  private fit = new FitAddon();
+  private observer?: ResizeObserver;
+  private session?: ExecSession;
+  private run = 0;
+  private reconnects = 0;
+  private openedAt = 0;
+  /** What the current connection was made for, to make it again at another size. */
+  private link?: { run: number; ns: VsphereNamespace; name: string; shell: string; size: string };
+  private resizeTimer?: ReturnType<typeof setTimeout>;
+  private tokenTimer?: ReturnType<typeof setInterval>;
+  private readonly sessionToken = new SessionTokenRelay(this.vcfa, (note) =>
+    this.tokenNote.set(note),
+  );
+
+  ngAfterViewInit(): void {
+    this.term = new Terminal({
+      // For term.unicode below, which xterm.js marks as experimental.
+      allowProposedApi: true,
+      cursorBlink: true,
+      // The emoji fonts come last: the browser uses them only for characters the others lack.
+      fontFamily:
+        'Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", ' +
+        '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace',
+      fontSize: 14,
+      scrollback: 5000,
+    });
+    this.term.loadAddon(this.fit);
+    // Unicode 11 character widths, so emoji (k9s draws some) take two cells as programs in the
+    // pod expect; xterm.js's default Unicode 6 tables give most of them one, which cuts them off.
+    this.term.loadAddon(new Unicode11Addon());
+    this.term.unicode.activeVersion = '11';
+    this.term.open(this.screen.nativeElement);
+    this.refit();
+    this.observer = new ResizeObserver(() => this.refit());
+    this.observer.observe(this.screen.nativeElement);
+    this.term.onData((d) => this.session?.send(d));
+    this.term.onBinary((d) => this.session?.sendBinary(d));
+    this.term.onResize(() => this.resized());
+    this.tokenTimer = setInterval(() => this.renewToken(), TOKEN_CHECK_MS);
+    void this.start('open');
+  }
+
+  ngOnDestroy(): void {
+    this.run++;
+    clearTimeout(this.resizeTimer);
+    clearInterval(this.tokenTimer);
+    this.session?.close();
+    this.observer?.disconnect();
+    this.term?.dispose();
+  }
+
+  private refit(): void {
+    try {
+      this.fit.fit();
+    } catch {
+      // not laid out yet
+    }
+  }
+
+  private note(text: string): void {
+    this.term.write(`\x1b[2m${text.replace(/\n/g, '\r\n')}\x1b[0m\r\n`);
+  }
+
+  /**
+   * Starts a run (opening the terminal, or removing the toolbox): ends the connection and any
+   * earlier run, which alive() then stops at its next step.
+   */
+  private newRun(): number {
+    const run = ++this.run;
+    this.session?.close();
+    this.session = undefined;
+    this.state.set('preparing');
+    return run;
+  }
+
+  private alive(run: number): void {
+    if (run !== this.run) {
+      throw new Superseded();
+    }
+  }
+
+  /** Where the toolbox pod's steps for this run report, and learn that a newer run replaced it. */
+  private progress(run: number): Progress {
+    return { alive: () => this.alive(run), note: (text) => this.note(text) };
+  }
+
+  /**
+   * open: create the toolbox if needed, wait for it and connect; reconnect: the same after a
+   * dropped connection, without resetting the count of automatic reconnects; recreate: replace
+   * the pod first.
+   */
+  async start(mode: 'open' | 'reconnect' | 'recreate'): Promise<void> {
+    const { ns, cluster } = this.target();
+    if (
+      mode === 'recreate' &&
+      !confirm(
+        `Delete your toolbox pod for ${cluster.name} and create it again? ` +
+          'Its shell and files are lost.',
+      )
+    ) {
+      return;
+    }
+    if (mode !== 'reconnect') {
+      this.reconnects = 0;
+    }
+    const run = this.newRun();
+    this.status.set('');
+    this.sessionToken.reset();
+    this.tokenNote.set('');
+    try {
+      const pod = await ToolboxPod.of(this.vcfa, ns, cluster.name);
+      const progress = this.progress(run);
+      progress.alive();
+      if (mode === 'recreate') {
+        await pod.delete(progress);
+      }
+      await pod.ensure(progress);
+      await pod.waitReady(progress);
+      this.connect(run, ns, pod.name, shellName(pod.user));
+      void this.sessionToken.send(ns, pod.name, 0, () => run === this.run);
+    } catch (e) {
+      if (e instanceof Superseded) {
+        return;
+      }
+      this.state.set('failed');
+      this.status.set(message(e));
+      this.term.write(`\x1b[31m${message(e)}\x1b[0m\r\n`);
+    }
+  }
+
+  private connect(run: number, ns: VsphereNamespace, name: string, shell: string): void {
+    this.refit();
+    const { rows, cols } = this.term;
+    this.link = { run, ns, name, shell, size: `${rows}x${cols}` };
+    const url = this.vcfa.execUrl(ns, name, shellCommand(shell, rows, cols), { tty: true });
+    this.session = new ExecSession(url, this.term, {
+      open: () => {
+        if (run === this.run) {
+          this.openedAt = Date.now();
+          this.state.set('connected');
+          this.status.set('');
+          this.term.focus();
+        }
+      },
+      close: (info) => {
+        if (run === this.run) {
+          this.closed(run, info);
+        }
+      },
+    });
+  }
+
+  /**
+   * Called every TOKEN_CHECK_MS: passes a renewed session token on while the terminal is connected.
+   */
+  private renewToken(): void {
+    const l = this.link;
+    if (l && l.run === this.run && this.state() === 'connected') {
+      void this.sessionToken.send(l.ns, l.name, TOKEN_RENEW_MS, () => l.run === this.run);
+    }
+  }
+
+  /**
+   * The terminal changed size. The size of a connected shell cannot be changed in a vSphere Pod
+   * (see ExecSession), so once the size settles the page connects again at the new size, back to
+   * the same shell, which redraws.
+   */
+  private resized(): void {
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = setTimeout(() => {
+      const l = this.link;
+      if (
+        !l ||
+        l.run !== this.run ||
+        this.state() !== 'connected' ||
+        l.size === `${this.term.rows}x${this.term.cols}`
+      ) {
+        return;
+      }
+      this.session?.close();
+      this.connect(l.run, l.ns, l.name, l.shell);
+    }, RESIZE_SETTLE_MS);
+  }
+
+  /**
+   * A dropped connection (VCF Automation closes idle ones; a sleeping laptop or a paused
+   * background tab lets that happen) reconnects by itself, back to the same shell. A shell that
+   * ended, or a connection that keeps failing, waits for the Reconnect button.
+   */
+  private closed(run: number, info: CloseInfo): void {
+    this.session = undefined;
+    // A connection that worked for a while starts a fresh count; one that closes straight
+    // after opening counts against it, so a broken shell does not reconnect forever.
+    if (info.opened && Date.now() - this.openedAt > 60_000) {
+      this.reconnects = 0;
+    }
+    const retry =
+      !info.exited && (info.opened || this.reconnects > 0) && this.reconnects < AUTO_RECONNECTS;
+    if (retry) {
+      this.reconnects++;
+      this.state.set('preparing');
+      this.note(`\r\n[${info.reason}; reconnecting]`);
+      setTimeout(() => {
+        if (run === this.run) {
+          void this.start('reconnect');
+        }
+      }, 1000 * this.reconnects);
+      return;
+    }
+    this.state.set('stopped');
+    this.status.set(
+      info.exited
+        ? `${info.reason}. Reconnect to start a new shell; the toolbox pod keeps running.`
+        : `${info.reason}. Reconnect to return to your shell, ` +
+            'which keeps running in the toolbox pod.',
+    );
+    this.note(`\r\n[${info.reason}]`);
+  }
+
+  async remove(): Promise<void> {
+    const { ns, cluster } = this.target();
+    let pod: ToolboxPod;
+    try {
+      pod = await ToolboxPod.of(this.vcfa, ns, cluster.name);
+    } catch (e) {
+      this.status.set(message(e));
+      return;
+    }
+    if (
+      !confirm(
+        `Delete your toolbox pod ${pod.name} and its ConfigMap? ` +
+          'Opening the terminal again creates a new one.',
+      )
+    ) {
+      return;
+    }
+    const run = this.newRun();
+    try {
+      await pod.remove();
+      this.alive(run);
+      this.note(`\r\nDeleted toolbox pod ${pod.name} and its ConfigMap.`);
+      this.state.set('stopped');
+      this.status.set('Toolbox removed. Reconnect to create it again.');
+    } catch (e) {
+      if (!(e instanceof Superseded)) {
+        this.state.set('failed');
+        this.status.set(message(e));
+      }
+    }
+  }
+}

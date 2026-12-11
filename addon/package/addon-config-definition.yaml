@@ -1,0 +1,91 @@
+#@ load("@ytt:data", "data")
+#@ load("release.star", "ref")
+#! The add-on's AddonConfigDefinition: the schema of an AddonConfig's values, and what VKS makes from
+#! them for each cluster. The Package carries it (package.yaml). Two template languages meet here:
+#! ytt (#@) when a release is built, and, in the outputs' templates, Go text/template with sprig
+#! ({{ }}) when VKS renders them for a cluster, on .Values (validated, defaults applied) and .Cluster.
+---
+apiVersion: addons.kubernetes.vmware.com/v1alpha1
+kind: AddonConfigDefinition
+metadata:
+  name: #@ ref() + "." + data.values.version
+  namespace: vmware-system-vks-public
+  labels:
+    addon.kubernetes.vmware.com/addon-name: vks-terminal
+    addon.kubernetes.vmware.com/addon-namespace: vmware-system-vks-public
+spec:
+  schema:
+    #! A structural schema, as in a CustomResourceDefinition: no additionalProperties at the root (VKS
+    #! refused an earlier version for it); nested objects may have it. VKS reports such a refusal only in the
+    #! add-on controller's log on the Supervisor, not in any object's status.
+    openAPIV3Schema:
+      type: object
+      properties:
+        toolbox:
+          type: object
+          default: {}
+          additionalProperties: false
+          properties:
+            imageRepository:
+              type: string
+              description: >-
+                The toolbox images, tagged with a Kubernetes minor version and VKS Terminal's version
+                (such as 1.36-0.7.0). VKS Terminal starts a user's toolbox pod from the tag of the
+                cluster's Kubernetes version and its own version.
+              default: #@ data.values.pull + "/vks-terminal/vks-terminal"
+              #! A repository without a tag or digest: a lowercase registry host, an optional port, and
+              #! a path, such as registry.example.com/vks-terminal/vks-terminal.
+              pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+$'
+        rbac:
+          type: object
+          default: {}
+          additionalProperties: false
+          properties:
+            bindings:
+              type: array
+              description: >-
+                VCF Automation groups, as the cluster sees them (kubectl auth whoami), bound to cluster
+                roles in the whole cluster.
+              default: []
+              items:
+                type: object
+                additionalProperties: false
+                required: [group, clusterRole]
+                properties:
+                  group:
+                    type: string
+                    minLength: 1
+                  clusterRole:
+                    type: string
+                    minLength: 1
+                    description: A ClusterRole of the cluster, such as view, edit, admin or cluster-admin.
+  templateOutputResources:
+  #! The package's values, in the cluster (its PackageInstall reads them).
+  - targetClusterOutput:
+      apiVersion: v1
+      kind: Secret
+      name: "{{.Cluster.name}}-vks-terminal"
+      namespace: vmware-system-tkg
+      referenceType: ValuesRef
+    template: |
+      stringData:
+        values.yaml: |
+      {{ toYaml .Values | indent 4 }}
+  #! The switch and the settings for the VKS Terminal page, in the cluster's vSphere Namespace: the
+  #! page offers a terminal for a cluster when this ConfigMap is there.
+  - supervisorNamespaceOutput:
+      apiVersion: v1
+      kind: ConfigMap
+      name: "{{.Cluster.name}}-vks-terminal"
+      referenceType: Direct
+    #! Both languages in one block: ytt fills in (@= @) when the release is built, VKS fills in {{ }}
+    #! for each cluster.
+    #@yaml/text-templated-strings
+    template: |
+      metadata:
+        labels:
+          app.kubernetes.io/name: vks-terminal
+          vks-terminal/cluster: "{{ .Cluster.name }}"
+      data:
+        addonVersion: "(@= data.values.version @)"
+        imageRepository: {{ .Values.toolbox.imageRepository | quote }}

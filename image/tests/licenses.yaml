@@ -1,0 +1,32 @@
+# The image's licences and notices: VKS Terminal's, each CLI's and each Ubuntu package's, as
+# /usr/share/doc/vks-terminal/THIRD-PARTY says.
+file:
+  /usr/share/doc/vks-terminal/LICENSE:
+    exists: true
+    contents:
+      - "Apache License"
+  /usr/share/doc/vks-terminal/NOTICE:
+    exists: true
+    contents:
+      - "© Broadcom"
+      - "go.LICENSE"
+  /usr/share/doc/vks-terminal/go.LICENSE:
+    exists: true
+  /usr/share/doc/vks-terminal/THIRD-PARTY:
+    exists: true
+  /usr/share/doc/kubectl/LICENSE:
+    exists: true
+    contents:
+      - "Apache License"
+  /usr/share/doc/bash/copyright:
+    exists: true
+command:
+  # Every CLI in /usr/local/bin has its licence. vi and vim are vim-tiny, an Ubuntu package;
+  # toolbox-info and vks-terminal-auth are VKS Terminal's.
+  every CLI has its licence:
+    exec: >-
+      bash -c 'missing=0; for f in /usr/local/bin/*; do n=${f##*/};
+      case $n in vi|vim|toolbox-info|vks-terminal-auth) continue ;; esac;
+      ls /usr/share/doc/"$n"/* >/dev/null 2>&1 || { echo "no licence: $n"; missing=1; }; done;
+      exit $missing'
+    exit-status: 0

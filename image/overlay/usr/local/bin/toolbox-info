@@ -1,0 +1,59 @@
+#!/bin/sh
+# toolbox-info [--brief]: describes this VKS toolbox: the cluster it is for, its CLIs and their
+# versions, and in a VKS Terminal pod the kubectl contexts that act as you. With --brief, the two
+# lines a login shell shows first.
+k8s=${VKS_TERMINAL_KUBERNETES:-?}
+
+# A value from the pod's settings, which are KEY='value' lines: read as data, never run.
+setting() { sed -n "s/^$1='\(.*\)'\$/\1/p" "${VKS_TERMINAL_ENV:-}" 2>/dev/null; }
+cluster=$(setting CLUSTER) namespace=$(setting NAMESPACE)
+
+# In a pod made by the VKS Terminal page, vks-terminal-auth setup has written kubectl's contexts.
+as_you() { [ -n "$cluster" ] && [ -s "${KUBECONFIG:-}" ]; }
+
+# A CLI and its version, as the image build recorded it.
+v() { printf '%s %s' "$1" "$(cat "/usr/local/share/vks-terminal/versions/$1" 2>/dev/null || echo '?')"; }
+
+brief() {
+  if [ -n "$cluster" ]; then
+    echo "VKS toolbox for $cluster (vSphere Namespace ${namespace:-?}), Kubernetes $k8s"
+  else
+    echo "VKS toolbox, Kubernetes $k8s"
+  fi
+  if as_you; then
+    echo "kubectl, helm and k9s work on $cluster as you. Tools and details: toolbox-info"
+  else
+    echo "Tools and details: toolbox-info"
+  fi
+}
+
+details() {
+  if [ -n "$cluster" ]; then
+    echo "VKS toolbox for cluster $cluster in vSphere Namespace ${namespace:-?}" \
+      "(organization $(setting ORG), project $(setting PROJECT))"
+  else
+    echo "VKS toolbox"
+  fi
+  echo "For Kubernetes $k8s: $(v kubectl), $(v antctl) (Antrea), $(v calicoctl) (Calico)"
+  echo "Tools: $(v helm), $(v k9s), $(v argocd), $(v imgpkg), $(v kctrl), $(v yq), jq, vi;" \
+    "$(v vks-terminal-auth)"
+  echo "For VKS add-ons: $(v istioctl), $(v velero), $(v cilium), $(v hubble), $(v cmctl)"
+  if as_you; then contexts; fi
+}
+
+# The contexts vks-terminal-auth setup wrote, as kubectl lists them: the current one, for the
+# cluster, and one for its vSphere Namespace.
+contexts() {
+  current=$(kubectl config current-context 2>/dev/null)
+  other=$(kubectl config get-contexts -o name 2>/dev/null | grep -vxF "$current" | head -n 1)
+  echo "They act as you in $cluster (context $current), with your portal session: while the"
+  echo "VKS Terminal page is connected, and for up to an hour after (vks-terminal-auth status)."
+  if [ -n "$other" ]; then
+    echo "Context $other is vSphere Namespace $namespace: kubectl --context $other get clusters"
+  fi
+}
+
+case ${1:-} in
+  --brief) brief ;;
+  *) details ;;
+esac

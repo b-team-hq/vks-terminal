@@ -1,0 +1,19 @@
+#@ load("release.star", "ref")
+#! The add-on's PackageMetadata in the catalog: its name and descriptions, one for all versions.
+#! Each release writes it anew.
+---
+apiVersion: data.packaging.carvel.dev/v1alpha1
+kind: PackageMetadata
+metadata:
+  name: #@ ref()
+spec:
+  displayName: VKS Terminal
+  shortDescription: A terminal for this cluster in the VCF Automation portal, with kubectl, helm and k9s
+  longDescription: >-
+    Turns on VKS Terminal for the cluster: users of its vSphere Namespace get a terminal in the VCF
+    Automation portal (the VKS Terminal plugin), in a toolbox pod of their own with the cluster's
+    kubectl and the CLIs of its add-ons, acting as themselves. The add-on also binds VCF Automation
+    groups to cluster roles (rbac.bindings).
+  providerName: VKS Terminal
+  categories:
+  - developer tools

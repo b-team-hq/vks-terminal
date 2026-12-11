@@ -1,0 +1,178 @@
+#!/bin/bash
+# install-plugin: install the VKS Terminal portal plugin (npm run build) in VCF Automation and
+# publish it to organizations, as a provider administrator. It adds this environment's settings to
+# the plugin first (assets/config.json: the CA, the VCF Automation address for toolbox pods), so one
+# build works in any VCF environment. The toolbox image comes from each cluster's vks-terminal
+# add-on. An installed plugin of the same name and vendor is replaced.
+#
+# Runs on macOS (bash 3.2) or Linux with curl, jq, unzip and zip. It talks only to VCF Automation's
+# provider API (/cloudapi/extensions/ui): the provider API token is exchanged for a short-lived
+# access token, kept in memory only.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: install-plugin --vcfa URL (--org ORG ... | --all-orgs) [options] PLUGIN_ZIP
+       install-plugin --vcfa URL --remove [PLUGIN_ZIP]
+
+  --vcfa URL            VCF Automation address, e.g. https://vcfa.example.com
+  --org ORG             publish the plugin to this organization (repeatable)
+  --all-orgs            publish it to every organization
+  --ca FILE             PEM CA certificate(s) for VCF Automation, if it is not signed by a public CA:
+                        this script trusts them, and toolbox pods install them
+  --pod-vcfa URL        VCF Automation address for toolbox pods (default: the address of the portal
+                        the terminal was opened from)
+  --resolve HOST:443:IP pass to curl, for a machine that cannot resolve the VCF Automation name
+  --remove              delete the plugin (named by PLUGIN_ZIP, or VKS Terminal)
+
+The provider API token is asked for without echo; or set VCFA_PROVIDER_TOKEN. A script that
+already holds an access token from VCF Automation for that API token can set VCFA_ACCESS_TOKEN
+instead.
+EOF
+}
+die() { echo "install-plugin: $*" >&2; exit 1; }
+info() { echo "==> $*" >&2; }
+for c in curl jq unzip zip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
+
+vcfa=; ca=; pod_vcfa=; zipfile=; mode=install; all_orgs=
+orgs=(); curlopts=(--proto '=https')
+val() { [ "$2" != - ] && [ -n "$2" ] || die "$1 needs a value"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --vcfa) val "$1" "${2:-}"; vcfa=${2%/}; shift ;;
+    --org) val "$1" "${2:-}"; orgs+=("$2"); shift ;;
+    --all-orgs) all_orgs=1 ;;
+    --ca) val "$1" "${2:-}"; ca=$2; shift ;;
+    --pod-vcfa) val "$1" "${2:-}"; pod_vcfa=${2%/}; shift ;;
+    --resolve) val "$1" "${2:-}"; curlopts+=(--resolve "$2"); shift ;;
+    --remove) mode=remove ;;
+    -h|--help) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+    *) [ -z "$zipfile" ] || die "one plugin at a time"; zipfile=$1 ;;
+  esac
+  shift
+done
+[ -n "$vcfa" ] || { usage >&2; exit 2; }
+[[ $vcfa =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "--vcfa must look like https://host[:port]"
+[ -z "$pod_vcfa" ] || [[ $pod_vcfa =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "--pod-vcfa must look like https://host[:port]"
+for v in "${orgs[@]+"${orgs[@]}"}"; do
+  [[ $v =~ ^[A-Za-z0-9._:/@+-]*$ ]] || die "unexpected characters in '$v'"
+done
+if [ "$mode" = install ]; then
+  [ -n "$zipfile" ] || die "which plugin? (build it with npm run build)"
+  [ ${#orgs[@]} -gt 0 ] || [ -n "$all_orgs" ] || die "publish to which organizations? (--org ORG or --all-orgs)"
+fi
+if [ -n "$ca" ]; then
+  if ! [ -r "$ca" ] || ! grep -q 'BEGIN CERTIFICATE' "$ca"; then die "--ca $ca is not a PEM certificate file"; fi
+  curlopts+=(--cacert "$ca")
+fi
+if [ -n "$zipfile" ]; then
+  [ -r "$zipfile" ] || die "cannot read $zipfile"
+  manifest=$(unzip -p "$zipfile" manifest.json 2>/dev/null) || die "$zipfile has no manifest.json"
+  jq -e '.name and .vendor and .version' <<<"$manifest" >/dev/null 2>&1 || die "$zipfile has no plugin manifest"
+else
+  manifest='{"name": "VKS Terminal", "vendor": "vks-terminal"}'
+fi
+plugin_name=$(jq -r .name <<<"$manifest")
+vendor=$(jq -r .vendor <<<"$manifest")
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+accept='application/json;version=9.1.0'
+# http METHOD URL [curl args]: the body goes to $work/body, headers to $work/headers, the status to $work/code
+http() {
+  local m=$1 u=$2; shift 2
+  curl -sS --max-time 300 "${curlopts[@]}" -X "$m" -o "$work/body" -D "$work/headers" -w '%{http_code}' "$@" "$u" \
+    > "$work/code" 2> "$work/err" || { echo 000 > "$work/code"; head -c 300 "$work/err" > "$work/body"; }
+}
+auth() { printf 'header = "Authorization: Bearer %s"\n' "$bearer"; }
+# api METHOD PATH [JSON]: prints the body; returns 1 on errors
+api() {
+  local m=$1 u=$vcfa$2 code
+  if [ $# -ge 3 ]; then
+    http "$m" "$u" -H "Accept: $accept" -H 'Content-Type: application/json' -K <(auth) --data-binary @- <<<"$3"
+  else
+    http "$m" "$u" -H "Accept: $accept" -K <(auth)
+  fi
+  code=$(cat "$work/code")
+  case $code in
+    2??) cat "$work/body" ;;
+    *) echo "install-plugin: $m $2: HTTP $code $(jq -r '.message // .error_description // .error // empty' "$work/body" 2>/dev/null ||
+         head -c 300 "$work/body")" >&2
+       return 1 ;;
+  esac
+}
+
+# --- Log in: provider API token -> access token ---------------------------------------------------
+if [ -n "${VCFA_ACCESS_TOKEN:-}" ]; then
+  bearer=$VCFA_ACCESS_TOKEN   # an already exchanged provider token (scripts that hold one)
+else
+  token=${VCFA_PROVIDER_TOKEN:-}
+  if [ -z "$token" ]; then
+    [ -t 0 ] || die "set VCFA_PROVIDER_TOKEN or run this in a terminal"
+    printf 'VCF Automation provider API token (input hidden): ' >&2
+    IFS= read -rs token; echo >&2
+  fi
+  [ -n "$token" ] || die "no API token"
+  http POST "$vcfa/oauth/provider/token" -H 'Accept: application/json' \
+    --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token@"<(printf '%s' "$token")
+  unset token
+  [ "$(cat "$work/code")" = 200 ] || die "VCF Automation did not accept the provider API token (HTTP $(cat "$work/code"))"
+  bearer=$(jq -r '.access_token // empty' "$work/body"); rm -f "$work/body"
+  [ -n "$bearer" ] || die "no access token in VCF Automation's reply"
+fi
+
+# --- Remove the installed plugin of this name and vendor --------------------------------------------
+installed=$(api GET /cloudapi/extensions/ui | jq -r --arg n "$plugin_name" --arg v "$vendor" \
+  '.[] | select(.pluginName == $n and .vendor == $v) | .id')
+for id in $installed; do
+  info "Removing installed $plugin_name ($id)"
+  api DELETE "/cloudapi/extensions/ui/$id" >/dev/null
+done
+if [ "$mode" = remove ]; then
+  [ -n "$installed" ] || info "$plugin_name is not installed"
+  exit 0
+fi
+
+# --- Add this environment's settings ----------------------------------------------------------------
+cp "$zipfile" "$work/plugin.zip"
+mkdir -p "$work/add/assets"
+jq -n --arg vcfaUrl "$pod_vcfa" --arg ca "$(if [ -n "$ca" ]; then cat "$ca"; fi)" \
+  '{vcfaUrl: $vcfaUrl, ca: $ca} |
+   with_entries(select(.value != ""))' > "$work/add/assets/config.json"
+(cd "$work/add" && zip -q -X "$work/plugin.zip" assets/config.json)
+size=$(wc -c < "$work/plugin.zip" | tr -d ' ')
+
+# --- Register, upload, publish ----------------------------------------------------------------------
+info "Registering $plugin_name $(jq -r .version <<<"$manifest")"
+id=$(api POST /cloudapi/extensions/ui "$(jq -c '{pluginName: .name, vendor, description, version, license,
+  link: (.link // ""), tenant_scoped: (.scope | index("tenant") != null),
+  provider_scoped: (.scope | index("service-provider") != null), enabled: true}' <<<"$manifest")" | jq -r '.id // empty')
+[ -n "$id" ] || die "VCF Automation returned no plugin ID"
+api POST "/cloudapi/extensions/ui/$id/plugin" "$(jq -nc --argjson s "$size" '{fileName: "plugin.zip", size: $s}')" >/dev/null
+upload=$(tr -d '\r' < "$work/headers" | sed -nE 's/^[Ll]ink: *<([^>]+)>.*rel="upload:default".*/\1/p' | head -1)
+[ -n "$upload" ] || die "VCF Automation gave no upload address for the plugin"
+case $upload in "$vcfa"/*) ;; *) die "unexpected upload address $upload" ;; esac
+info "Uploading the plugin ($size bytes)"
+http PUT "$upload" -K <(auth) -H 'Content-Type: application/octet-stream' --data-binary "@$work/plugin.zip"
+case $(cat "$work/code") in 2??) ;; *) die "upload failed: HTTP $(cat "$work/code") $(head -c 300 "$work/body")" ;; esac
+status=
+for _ in $(seq 1 60); do
+  status=$(api GET "/cloudapi/extensions/ui/$id" | jq -r '.plugin_status // empty')
+  [ "$status" = ready ] && break   # "unavailable" until VCF Automation has unpacked the upload
+  sleep 2
+done
+[ "$status" = ready ] || die "VCF Automation did not accept the plugin (status after 2 minutes: ${status:-unknown})"
+if [ -n "$all_orgs" ]; then
+  api POST "/cloudapi/extensions/ui/$id/tenants/publishAll" >/dev/null
+  info "Published $plugin_name to every organization"
+else
+  refs='[]'
+  for org in "${orgs[@]}"; do
+    oid=$(api GET "/cloudapi/1.0.0/orgs?filter=name==$org" | jq -r '.values[0].id // empty')
+    [ -n "$oid" ] || die "no organization $org"
+    refs=$(jq -c --arg n "$org" --arg i "$oid" '. + [{name: $n, id: $i}]' <<<"$refs")
+  done
+  api POST "/cloudapi/extensions/ui/$id/tenants/publish" "$refs" >/dev/null
+  info "Published $plugin_name to ${orgs[*]}"
+fi
+echo "Installed $plugin_name ($id). Users find it in the portal's navigation; a portal that was open needs a reload."

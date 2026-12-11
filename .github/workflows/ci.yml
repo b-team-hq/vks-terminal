@@ -1,0 +1,209 @@
+# CI: builds and tests the parts of VKS Terminal a push or pull request changes, on GitHub's runners.
+# It publishes nothing: its token can only read the repository, and it logs in to no registry.
+# A change to this file, or a run by hand, tests every part. "CI result" sums up the run in one check.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: Changed parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      auth: ${{ steps.parts.outputs.auth }}
+      portal: ${{ steps.parts.outputs.portal }}
+      image: ${{ steps.parts.outputs.image }}
+      addon: ${{ steps.parts.outputs.addon }}
+      kubernetes: ${{ steps.parts.outputs.kubernetes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: parts
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            changed=all
+          else
+            changed=$(git diff --name-only "$BASE" HEAD)
+          fi
+          echo "Changed: $changed"
+          # part NAME PATHS: whether the change touches PATHS (an extended regular expression) or this file.
+          part() {
+            local v=false
+            if [ "$changed" = all ] || grep -qE "^(\.github/workflows/ci\.yml\$|$2)" <<<"$changed"; then v=true; fi
+            echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
+          }
+          # VERSION, VKS Terminal's, is every part's.
+          part auth 'auth/|VERSION$|LICENSE$|NOTICE$'
+          part portal 'portal/|VERSION$|LICENSE$|NOTICE$'
+          part image 'image/|auth/|VERSION$|LICENSE$|NOTICE$'
+          part addon 'addon/|VERSION$|\.github/actions/carvel/'
+          # The Kubernetes minor versions there are images for: one image job each.
+          echo "kubernetes=$(find image/clis -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -printf '%f\n' | sort -V |
+            jq -Rcs 'split("\n") | map(select(. != ""))')" | tee -a "$GITHUB_OUTPUT"
+
+  auth:
+    name: auth
+    needs: changes
+    if: needs.changes.outputs.auth == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check (gofmt, vet, tests) and build vks-terminal-auth
+        run: make -C auth
+      - name: Summary
+        run: |
+          { echo '### vks-terminal-auth'; echo '```'; cat auth/dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  portal:
+    name: portal
+    needs: changes
+    if: needs.changes.outputs.portal == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: portal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+      - name: Install the locked dependencies
+        run: npm ci
+      - name: Check the formatting
+        run: node_modules/.bin/prettier --check src zip.mjs webpack.config.js
+      - name: Build the plugin zip
+        run: npm run build
+      - name: Summary
+        run: |
+          { echo '### Portal plugin'; echo '```'; sha256sum dist/*.zip; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  image:
+    name: image (${{ matrix.kubernetes }})
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        kubernetes: ${{ fromJSON(needs.changes.outputs.kubernetes) }}
+    env:
+      KUBERNETES: ${{ matrix.kubernetes }}
+    steps:
+      # The build stores every CLI set twice over (aqua's downloads and its copies) and needs more
+      # room than a runner has free, so it removes preinstalled SDKs this job never uses.
+      - name: Make room on the runner
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the CLIs' licence files against their projects
+        run: image/licenses/update --check
+      - name: Build vks-terminal-auth, then the image with it
+        run: make -C image KUBERNETES="$KUBERNETES"
+      - name: Test the image
+        run: make -C image test KUBERNETES="$KUBERNETES"
+      - name: Summary
+        run: |
+          image=vks-terminal:$KUBERNETES-$(tr -d ' \n' < VERSION)
+          { echo "### $image"; echo '```'
+            podman image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' "$image"
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  addon:
+    name: addon
+    needs: changes
+    if: needs.changes.outputs.addon == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      # A throwaway registry for the release cycle below.
+      registry:
+        image: docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 127.0.0.1:5000:5000
+    defaults:
+      run:
+        working-directory: addon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ytt, kbld, imgpkg and kctrl
+        uses: ./.github/actions/carvel
+      - name: Render this version and the Supervisor's registration
+        run: |
+          make render DOMAIN=example.com PULL=registry.example.com
+          make supervisor DOMAIN=example.com PULL=registry.example.com
+          { echo '### vks-terminal add-on'; echo '```'; (cd dist && find . -type f | sort); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Release twice into a new catalog in the throwaway registry
+        env:
+          ARGS: DOMAIN=example.com PULL=registry.example.com PUSH=127.0.0.1:5000
+        run: |
+          refused() {
+            if "$@"; then echo "::error::not refused: $*"; exit 1; fi
+            echo "== refused, as it should be: $*"
+          }
+          # $ARGS is split into make's variables on purpose.
+          refused make release $ARGS              # no catalog yet, and no FIRST=yes
+          make release $ARGS FIRST=yes
+          refused make release $ARGS              # this version is in the catalog already
+          refused make release $ARGS FIRST=yes    # the catalog exists
+          first=$(cat ../VERSION)
+          next=${first%.*}.$(( ${first##*.} + 1 ))
+          echo "$next" > ../VERSION
+          make release $ARGS
+          catalog=127.0.0.1:5000/vks-terminal/catalog
+          imgpkg pull -b "$catalog:$first" -o "$RUNNER_TEMP/first"
+          imgpkg pull -b "$catalog:stable" -o "$RUNNER_TEMP/stable"
+          packages=packages/vks-terminal.example.com
+          cmp "$RUNNER_TEMP/first/$packages/$first.yml" "$RUNNER_TEMP/stable/$packages/$first.yml"
+          test -f "$RUNNER_TEMP/stable/$packages/$next.yml"
+          echo "== stable holds $first, unchanged since its release, and $next"
+
+  result:
+    name: CI result
+    needs: [changes, auth, portal, image, addon]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Jobs: $RESULTS"
+          for r in $RESULTS; do
+            case $r in success | skipped) ;; *) exit 1 ;; esac
+          done
