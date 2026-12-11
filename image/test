@@ -8,6 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=${1:-vks-terminal}
 shift || true
 versions=${*:-$(cd "$here/clis" && ls -d [0-9]*)}
+release=$(tr -d ' \n' < "$here/../VERSION")
 
 # goss, from the image its release publishes, by digest.
 goss=ghcr.io/goss-org/goss:v0.4.10@sha256:8d3924f722a04a660e9e6c2403be0399d737c0187fc065714d26b992286c3f0a
@@ -25,17 +26,18 @@ tests=(--mount "type=image,source=$goss,destination=/goss" -v "$here/tests:/test
 main() {
   local k failed=0
   for k in $versions; do
-    echo "== $repo:$k"
-    start "$repo:$k" "${volumes[@]}" "${tests[@]}"
+    local image=$repo:$k-$release
+    echo "== $image"
+    start "$image" "${volumes[@]}" "${tests[@]}"
     if [ "$line" != "vks-terminal: ready" ] || ! check "$k"; then
-      echo "-- $repo:$k is not ready, or fails its tests. Its log:"
+      echo "-- $image is not ready, or fails its tests. Its log:"
       podman logs "$container" 2>&1
       failed=1
     fi
     stop
-    start "$repo:$k"
+    start "$image"
     if [ "$line" != "vks-terminal: install failed" ]; then
-      echo "-- $repo:$k without its writable volumes: $line, not install failed"
+      echo "-- $image without its writable volumes: $line, not install failed"
       failed=1
     fi
     stop

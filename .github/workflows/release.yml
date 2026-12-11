@@ -1,0 +1,172 @@
+# Releases VKS Terminal when a tag v<version> is pushed, <version> being VERSION on a commit in main.
+# Every part carries that one version, so parts of the same version work together:
+#   images  vks-terminal:<minor>-<version>, one per Kubernetes minor version, each built with the
+#           vks-terminal-auth that image/auth.lock names and tested
+#   portal  vks-terminal-<version>.zip, which asks for the images of its own version
+#   add-on  <version> in the catalog (tags <version> and stable), and addonrepository.yaml
+# The add-on goes into the catalog only once every image has passed and the portal has built. The
+# GitHub release, made last, carries the zip, addonrepository.yaml and their SHA256SUMS. A version
+# with a GitHub release is not released again. vks-terminal-auth has its own version and release
+# (release-auth.yml); the images carry the one auth.lock names.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # the GitHub release
+  packages: write # the images and the catalog
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPOSITORY: ghcr.io/${{ github.repository_owner }}/vks-terminal/vks-terminal
+  AUTH: ghcr.io/${{ github.repository_owner }}/vks-terminal/vks-terminal-auth
+  PULL: ghcr.io/${{ github.repository_owner }}
+  # Fixed once a catalog is published: the add-on's package is vks-terminal.<DOMAIN>.
+  DOMAIN: b-team-hq.github.io
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      first: ${{ steps.check.outputs.first }}
+      kubernetes: ${{ steps.check.outputs.kubernetes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version=$(tr -d ' \n' < VERSION)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || fail "the tag is $GITHUB_REF_NAME, but VERSION is $version"
+          for f in portal/package.json portal/public/manifest.json; do
+            [ "$(jq -r .version "$f")" = "$version" ] || fail "$f does not say $version"
+          done
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$GITHUB_REF_NAME is not on main"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            fail "$GITHUB_REF_NAME is released already: raise VERSION"
+          fi
+          grep -q "^AUTH_IMAGE=$AUTH@sha256:" image/auth.lock ||
+            fail "image/auth.lock names no vks-terminal-auth from $AUTH: release auth, then merge its auth-lock pull request"
+          # The first VKS Terminal release starts the add-on's catalog (make release FIRST=yes).
+          released=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+            --jq '[.[] | select(.tagName | test("^v[0-9]"))] | length')
+          first=; [ "$released" = 0 ] && first=yes
+          {
+            echo "version=$version"
+            echo "first=$first"
+            echo "kubernetes=$(find image/clis -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -printf '%f\n' | sort -V |
+              jq -Rcs 'split("\n") | map(select(. != ""))')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  image:
+    name: image (${{ matrix.kubernetes }})
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        kubernetes: ${{ fromJSON(needs.check.outputs.kubernetes) }}
+    env:
+      KUBERNETES: ${{ matrix.kubernetes }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      # As in CI: the build needs more room than a runner has free.
+      - name: Make room on the runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      - name: Build the image with the vks-terminal-auth auth.lock names
+        run: image/build "$REPOSITORY" "$KUBERNETES"
+      - name: Test the image
+        run: image/test "$REPOSITORY" "$KUBERNETES"
+      - name: Publish it
+        run: podman push "$REPOSITORY:$KUBERNETES-$VERSION"
+
+  release:
+    name: Portal, add-on and the release
+    needs: [check, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      FIRST: ${{ needs.check.outputs.first }}
+      KUBERNETES: ${{ needs.check.outputs.kubernetes }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The portal first: it publishes nothing, so a failure here leaves the catalog as it was.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+      - name: Build the portal plugin
+        working-directory: portal
+        run: |
+          npm ci
+          npm run build
+      - name: Install ytt, kbld, imgpkg and kctrl
+        uses: ./.github/actions/carvel
+      - name: Log in to ghcr.io
+        # imgpkg and kctrl read the Docker client's login; skopeo reads its own.
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      - name: Add the add-on to the catalog
+        working-directory: addon
+        run: |
+          # A re-run of this release after the add-on went in (the GitHub release failed) leaves the
+          # catalog as it is: a version in it never changes.
+          if imgpkg tag resolve -i "$PULL/vks-terminal/catalog:$VERSION" >/dev/null 2>&1; then
+            echo "::warning::the catalog has $VERSION already, from an earlier run of this release: left as it is"
+          else
+            # FIRST=yes only for the first release; the Makefile refuses it if the catalog exists.
+            make release DOMAIN="$DOMAIN" PULL="$PULL" FIRST="$FIRST"
+          fi
+          make supervisor DOMAIN="$DOMAIN" PULL="$PULL"
+      - name: Make the GitHub release
+        run: |
+          dist=$RUNNER_TEMP/release
+          mkdir -p "$dist"
+          cp "portal/dist/vks-terminal-$VERSION.zip" addon/dist/addonrepository.yaml "$dist/"
+          (cd "$dist" && sha256sum -- * > SHA256SUMS)
+          catalog=$PULL/vks-terminal/catalog
+          notes=$RUNNER_TEMP/notes.md
+          {
+            echo "VKS Terminal $VERSION. Install the parts of one version together."
+            echo
+            echo "- **Portal plugin:** \`vks-terminal-$VERSION.zip\`, for a provider administrator to install with \`portal/install-plugin\`."
+            echo "- **Add-on:** package \`vks-terminal.$DOMAIN\` $VERSION in \`$catalog\` ($(imgpkg tag resolve -i "$catalog:$VERSION" | grep -o 'sha256:[0-9a-f]*' | head -n 1)). A Supervisor administrator applies \`addonrepository.yaml\` once."
+            echo "- **Toolbox images**, with vks-terminal-auth $(sed -n 's/^AUTH_VERSION=//p' image/auth.lock):"
+            for k in $(jq -r '.[]' <<<"$KUBERNETES"); do
+              echo "  - \`$REPOSITORY:$k-$VERSION\`: \`$(skopeo inspect --format '{{.Digest}}' "docker://$REPOSITORY:$k-$VERSION")\`"
+            done
+          } > "$notes"
+          cat "$notes" >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "VKS Terminal $VERSION" --notes-file "$notes" "$dist"/*

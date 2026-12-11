@@ -120,10 +120,13 @@ COPY --from=auth /licenses/ /usr/share/doc/vks-terminal-auth/
 ARG KUBERNETES
 COPY --from=clis /out/${KUBERNETES}/usr/ /usr/
 ARG AUTH_VERSION
+# VERSION: VKS Terminal's version (../VERSION), which the image's tag carries after the Kubernetes
+# minor version, and which the portal plugin of the same version asks for.
+ARG VERSION
 # vks-terminal.catalog: the VKS add-on repository the CLI versions follow (see clis/all/aqua.yaml).
 LABEL org.opencontainers.image.title="VKS toolbox for Kubernetes ${KUBERNETES}" \
       org.opencontainers.image.description="kubectl, helm, k9s and VKS add-on CLIs for Kubernetes ${KUBERNETES} clusters, on chiselled Ubuntu 24.04" \
-      org.opencontainers.image.version="${KUBERNETES}" \
+      org.opencontainers.image.version="${VERSION}" \
       vks-terminal.kubernetes="${KUBERNETES}" \
       vks-terminal.catalog="vks-addons 3.7.0-20260723" \
       vks-terminal.auth="${AUTH_VERSION}"

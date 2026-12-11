@@ -13,9 +13,12 @@ const fail = (message) => {
   process.exit(1);
 };
 
-const { version } = json('package.json');
-if (json('public/manifest.json').version !== version) {
-  fail('public/manifest.json and package.json have different versions');
+// VKS Terminal's version (../VERSION): the plugin's, and the tag of the toolbox images it asks for.
+const version = readFileSync(here('../VERSION'), 'utf8').trim();
+for (const p of ['package.json', 'package-lock.json', 'public/manifest.json']) {
+  if (json(p).version !== version) {
+    fail(`${p} does not have VKS Terminal's version, ${version} (../VERSION)`);
+  }
 }
 const out = here('dist/vks-terminal/');
 if (!existsSync(`${out}remoteEntry.js`) || !existsSync(`${out}manifest.json`)) {
