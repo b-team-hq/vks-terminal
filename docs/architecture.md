@@ -8,20 +8,22 @@ what the parts expect of each other. To set VKS Terminal up or change a part, st
 
 ```mermaid
 flowchart TB
-  provider(["Provider administrator:<br/>install-plugin"])
-  vsphere(["vSphere administrator:<br/>install-addon"])
-  registry[("Registry, ghcr.io or your own:<br/>add-on catalog, toolbox images")]
+  iplugin(["install-plugin,<br/>run by a provider<br/>administrator"])
+  iaddon(["install-addon,<br/>run by a vSphere<br/>administrator"])
+  registry[("Add-on catalog,<br/>toolbox images:<br/>ghcr.io or<br/>your registry")]
 
   subgraph browser["User's browser"]
-    page["VKS Terminal<br/>(portal plugin)"]
+    page["VKS Terminal page"]
   end
 
   subgraph vcfa["VCF Automation"]
+    plugin["VKS Terminal<br/>portal plugin"]
     cci["CCI API"]
     proxy["Kubernetes proxy"]
   end
 
   subgraph supervisor["Supervisor"]
+    addon["VKS Terminal<br/>add-on"]
     addons["VKS add-ons"]
     subgraph ns["vSphere Namespace"]
       cm["ConfigMap<br/>per cluster:<br/>the switch"]
@@ -32,15 +34,17 @@ flowchart TB
   subgraph cluster["VKS cluster"]
     pinniped["Pinniped Concierge"]
     api["API server"]
-    rbac["ClusterRoleBindings<br/>for VCF Automation groups"]
+    rbac["ClusterRoleBindings<br/>for VCF Automation<br/>groups"]
   end
 
-  provider -. "plugin and its settings" .-> vcfa
-  vsphere -. "Supervisor Service,<br/>or registration" .-> addons
+  iplugin -. "installs" .-> plugin
+  iaddon -. "installs, as a<br/>Supervisor Service<br/>or a registration" .-> addon
+  addon --> addons
   registry -. "catalog" .-> addons
   addons -- "makes" --> cm
   addons -- "makes" --> rbac
 
+  page -- "loaded from" --> plugin
   page -- "1 vSphere Namespaces" --> cci
   page -- "1 clusters, ConfigMaps<br/>2 create the pod<br/>4, 5 terminal, session token" --> proxy
   proxy --> ns
@@ -48,9 +52,13 @@ flowchart TB
   pod -- "6 JWT for the cluster" --> cci
   pod -- "6 certificate" --> pinniped
   pod -- "6 kubectl, as the user" --> api
+
+  classDef added fill:#1a73e8,stroke:#0b57d0,color:#ffffff
+  class iplugin,iaddon,registry,page,plugin,addon,cm,pod,rbac added
 ```
 
-Dashed lines are set up once, by administrators. Numbers are the steps
+**Blue is what VKS Terminal adds**; the rest is VCF Automation, the Supervisor and VKS as they
+are. Dashed lines are set up once, by administrators. Numbers are the steps
 [from a click to a shell](#from-a-click-to-a-shell).
 
 | Part | Runs in | What it does |
