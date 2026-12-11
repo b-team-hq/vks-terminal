@@ -91,6 +91,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check install-plugin
+        run: |
+          shellcheck install-plugin
+          bash install-plugin --help > /dev/null
+          # The release can stamp its version in (release.yml), and the part shared by install-addon
+          # and install-plugin is the same in both.
+          grep -qx 'release_version=1.2.3' <(sed 's/^release_version=$/release_version=1.2.3/' install-plugin)
+          common() { sed -n '/^# --- Common to/,/^# --- End of the common part/p' "$1"; }
+          grep -q 'End of the common part' <(common install-plugin)
+          diff <(common install-plugin) <(common ../addon/install-addon)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -163,7 +173,17 @@ jobs:
           persist-credentials: false
       - name: Install ytt, kbld, imgpkg and kctrl
         uses: ./.github/actions/carvel
-      - name: Render this version and the Supervisor's registration
+      - name: Check install-addon
+        run: |
+          shellcheck install-addon
+          bash install-addon --help > /dev/null
+          # The release can stamp its version in (release.yml), and the part shared by install-addon
+          # and install-plugin is the same in both.
+          grep -qx 'release_version=1.2.3' <(sed 's/^release_version=$/release_version=1.2.3/' install-addon)
+          common() { sed -n '/^# --- Common to/,/^# --- End of the common part/p' "$1"; }
+          grep -q 'End of the common part' <(common install-addon)
+          diff <(common install-addon) <(common ../portal/install-plugin)
+      - name: Render this version, the Supervisor's registration and the Supervisor Service
         run: |
           make render DOMAIN=example.com PULL=registry.example.com
           make supervisor DOMAIN=example.com PULL=registry.example.com

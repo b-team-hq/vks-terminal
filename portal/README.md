@@ -12,34 +12,45 @@ works.
 | VCF Automation 9.1.1 or later (tested on 9.1.2, in an All Apps organization) | The plugin: Angular 21, manifest version 7.0.0 |
 | VKS clusters with the vks-terminal add-on ([../addon](../addon/README.md)), in vSphere Namespaces with a default pod network | A terminal: a cluster without the add-on gets none |
 | Users who may create pods and ConfigMaps, exec into pods and read Secrets in their vSphere Namespace | The toolbox pod. These rights are the user's own; the plugin adds none |
-| A provider administrator's API token; curl, jq, unzip and zip | Installing |
+| A provider administrator's API token; curl, jq, openssl, unzip and zip | Installing |
 | Node.js 22.14 or later and npm | Building |
 
 ## Install the plugin
 
-Use the zip from a [GitHub release](https://github.com/b-team-hq/vks-terminal/releases), or
-[build one](#build-the-plugin).
+Use `install-plugin` from a [GitHub release](https://github.com/b-team-hq/vks-terminal/releases):
+it downloads that release's zip and checks it against the release's `SHA256SUMS`. Or give it a
+zip, such as [one you built](#build-the-plugin).
 
-1. As a provider administrator, from this folder:
+1. As a provider administrator:
 
    ```bash
-   ./install-plugin --vcfa https://vcfa.example.com --org my-org vks-terminal-0.7.0.zip
+   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash
    ```
 
-   It asks for your provider API token (or reads `VCFA_PROVIDER_TOKEN`). Add:
-   - `--ca my-ca.pem` if VCF Automation's certificate is not signed by a public CA. The script
-     trusts it, and toolbox pods install it.
+   Or download `install-plugin` first, read it, and run `bash install-plugin`. It asks for VCF
+   Automation's address, your provider API token and the organizations to publish to (Enter for
+   every one), and before it changes anything. Options answer in advance, after `bash -s --` when
+   piped:
+   - `--vcfa https://vcfa.example.com` for the address, and `VCFA_PROVIDER_TOKEN` for the token.
+   - `--org my-org` (repeatable) or `--all-orgs` for the organizations.
+   - `--ca my-ca.pem` to give the CA that VCF Automation's certificate is signed by. Without it,
+     the script shows the root CA that VCF Automation sends, with its SHA-256 fingerprint, and
+     asks: check the fingerprint against the CA your browser shows for VCF Automation. The script
+     trusts the CA, and toolbox pods install it.
+   - `--yes` to answer yes to the other questions. A run outside a terminal needs `--ca` and
+     `--yes`.
    - `--pod-vcfa URL` if toolbox pods reach VCF Automation at another address than browsers do.
-   - `--all-orgs` instead of `--org` to publish to every organization.
+   - A zip, as the last argument, to install that instead of the release's.
 2. Reload the tenant portal. **VKS Terminal** is at the top of Build & Deploy > Services.
 
 The script adds these settings to the plugin (`assets/config.json`), uploads it through VCF
 Automation's provider API (`/cloudapi/extensions/ui`), and replaces an installed VKS Terminal.
-`./install-plugin --help` lists every option.
+`bash install-plugin --help` lists every option. The copy in this folder installs the version in
+[`../VERSION`](../VERSION) from its GitHub release, or the zip you give it.
 
 ## Change its settings
 
-1. Run `./install-plugin` again with the new settings.
+1. Run `install-plugin` again with the new settings.
 2. Users click **Recreate toolbox**: a pod reads the settings only when it is created.
 
 The toolbox image is not a plugin setting: it comes from each cluster's add-on.
@@ -47,7 +58,7 @@ The toolbox image is not a plugin setting: it comes from each cluster's add-on.
 ## Remove the plugin
 
 ```bash
-./install-plugin --vcfa https://vcfa.example.com --remove
+bash install-plugin --remove
 ```
 
 ## Build the plugin

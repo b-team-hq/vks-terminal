@@ -1,0 +1,26 @@
+#! kapp configuration for this package, not a resource: kapp reads it and deploys nothing for it.
+#!
+#! The VKS add-on manager stamps labels and annotations on the add-on registration after kapp creates
+#! it, and on VKS 3.8 the AddonRepositoryInstall webhook lets only the manager change them. Without
+#! these rules kapp's next sync tries to remove them and the webhook refuses the update:
+#!   only addon manager service account is allowed to modify VKS-managed labels/annotations
+#!   (kubernetes.vmware.com/managed-by, addons.kubernetes.vmware.com/pkgr-type,
+#!   addons.kubernetes.vmware.com/addon-repository-version)
+#! So kapp keeps whatever the manager set.
+apiVersion: kapp.k14s.io/v1alpha1
+kind: Config
+rebaseRules:
+- paths:
+  - [metadata, labels, kubernetes.vmware.com/managed-by]
+  - [metadata, labels, addons.kubernetes.vmware.com/pkgr-type]
+  - [metadata, labels, addons.kubernetes.vmware.com/carvel]
+  - [metadata, annotations, kubernetes.vmware.com/managed-by]
+  - [metadata, annotations, addons.kubernetes.vmware.com/pkgr-type]
+  - [metadata, annotations, addons.kubernetes.vmware.com/addon-repository-version]
+  - [metadata, annotations, addons.kubernetes.vmware.com/target-repository-name]
+  type: copy
+  sources: [existing]
+  resourceMatchers:
+  - apiVersionKindMatcher: {apiVersion: addons.kubernetes.vmware.com/v1alpha1, kind: AddonRepository}
+  - apiVersionKindMatcher: {apiVersion: addons.kubernetes.vmware.com/v1alpha1, kind: AddonRepositoryInstall}
+  - apiVersionKindMatcher: {apiVersion: addons.kubernetes.vmware.com/v1alpha1, kind: AddonInstall}

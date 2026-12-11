@@ -3,6 +3,7 @@
 #   make release     DOMAIN=example.com PULL=registry.example.com [PUSH=127.0.0.1:5000] [FIRST=yes]
 #   make render      the same, without the registry: renders this version only
 #   make supervisor  DOMAIN=example.com PULL=registry.example.com
+#                    (addonrepository.yaml, supervisor-service.yaml)
 #
 # PUSH defaults to PULL. The version is VKS Terminal's, in ../VERSION. ytt checks the values and the
 # version. Every step starts afresh.
@@ -24,6 +25,9 @@ YTT_BUILD = $(YTT) -f build/inputs.yaml -f build/release.star \
 # The cluster templates as data named config/<file>, the path the Package's ytt step renders.
 CLUSTER_AS_DATA = $(foreach f,$(notdir $(wildcard cluster/*.yaml)),\
   --file-mark '$(f):type=data' --file-mark '$(f):path=config/$(f)')
+# The Supervisor Service's templates as data named supervisor-service/<file>.
+SERVICE_AS_DATA = $(foreach f,$(notdir $(wildcard supervisor-service/*.yaml)),\
+  --file-mark '$(f):type=data' --file-mark '$(f):path=supervisor-service/$(f)')
 
 .PHONY: release render catalog new-catalog add push supervisor clean
 # A target's steps run one after another, in the order it lists them.
@@ -68,10 +72,17 @@ push:
 	$(KCTRL) package repository release -y --chdir dist/catalog -v $(VERSION) -t $(VERSION)
 	$(KCTRL) package repository release -y --chdir dist/catalog -v $(VERSION) -t stable
 
-# What a Supervisor administrator applies once, in dist/addonrepository.yaml.
+# The two ways onto a Supervisor; a Supervisor has one or the other (install-addon checks):
+# - dist/addonrepository.yaml, the per-vSphere-Namespace install's registration, which a Supervisor
+#   administrator applies once;
+# - dist/supervisor-service.yaml, the quickstart's Supervisor Service, which turns the add-on on for
+#   every cluster. Rendered here once to check that its templates render.
 supervisor:
 	mkdir -p dist
 	$(YTT_BUILD) -f supervisor/addonrepository.yaml > dist/addonrepository.yaml
+	$(YTT_BUILD) -f build/supervisor-service.yaml -f supervisor-service/ $(SERVICE_AS_DATA) > dist/supervisor-service.yaml
+	$(YTT) -f supervisor-service/ -v namespace=svc-vks-terminal-check -v catalog=$(PULL)/vks-terminal/catalog:stable \
+	  -v package=$(REF) -v release=$(REF).$(VERSION) > /dev/null
 
 clean:
 	rm -rf dist

@@ -8,26 +8,53 @@ kubeconfig. © Broadcom, under the Apache License 2.0 ([LICENSE](LICENSE), [NOTI
 ![Opening VKS Terminal from the tenant portal, then kubectl auth whoami showing the signed-in
 user, k9s, and kubectl get nodes](docs/images/vks-terminal.gif)
 
-## Set it up
+## Quickstart
 
-Three steps, in this order. The parts come from a
-[GitHub release](https://github.com/b-team-hq/vks-terminal/releases): use the parts of one version
-together.
+Needs VCF 9.1.2 or later with VKS 3.7 or later, and a Supervisor and clusters that can pull from
+`ghcr.io`.
 
-| Step | Who | What | How |
-| --- | --- | --- | --- |
-| 1 | A Supervisor administrator, once per Supervisor | Offer the add-on to every vSphere Namespace | [Offer the add-on](addon/README.md#offer-the-add-on-to-every-vsphere-namespace) |
-| 2 | A provider administrator | Install the portal plugin | [Install the plugin](portal/README.md#install-the-plugin) |
-| 3 | Whoever manages a cluster, once per cluster | Turn the add-on on for the cluster | [Turn it on for a cluster](addon/README.md#turn-it-on-for-a-cluster) |
+1. A vSphere administrator turns the add-on on for every VKS cluster:
 
-The toolbox images are published with each release, so nobody builds them to set up. The
-Supervisor and the clusters need to reach the registry they are in.
+   ```bash
+   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash
+   ```
+
+2. A provider administrator installs the portal plugin:
+
+   ```bash
+   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash
+   ```
+
+3. Users reload the tenant portal and [open a terminal](#open-a-terminal).
+
+Each script asks for what it needs, and asks before it changes anything. To leave a cluster out,
+label it `vks-terminal=disabled`.
+
+> **One way per Supervisor.** Use the quickstart or the
+> [per-vSphere-Namespace way](#other-ways-to-set-it-up) on a Supervisor, never both.
+> `install-addon` refuses to add one where the other is.
+
+## Other ways to set it up
+
+The per-vSphere-Namespace way turns the add-on on only for chosen clusters, and installs no
+unsigned Supervisor Service:
+
+| Step | Who | How |
+| --- | --- | --- |
+| 1 | A vSphere administrator, once per Supervisor | `install-addon --per-namespace` |
+| 2 | A provider administrator | [Install the plugin](portal/README.md#install-the-plugin) |
+| 3 | Whoever manages a cluster | [Turn it on for the cluster](addon/README.md#turn-it-on-for-a-cluster) |
+
+To switch ways, remove the current one first with `install-addon --remove`. Piped from curl, options
+go after `bash -s --`; `--help` lists them. [addon/README.md](addon/README.md) has the details,
+including using your own registry.
 
 ## Open a terminal
 
 1. In the tenant portal, open **VKS Terminal**, at the top of Build & Deploy > Services.
-2. Find the cluster. Its **vks-terminal add-on** column must say *installed*; if it does not, ask
-   whoever manages the cluster to [turn it on](addon/README.md#turn-it-on-for-a-cluster).
+2. Find the cluster. Its **vks-terminal add-on** column must say *installed*. If not, the cluster
+   may be new (give it a few minutes), labelled `vks-terminal=disabled`, or need
+   [turning on](addon/README.md#turn-it-on-for-a-cluster).
 3. Click **Open terminal**. The first time, the page creates your toolbox pod, which takes a few
    seconds.
 4. Check that you are yourself in the cluster:
@@ -83,7 +110,7 @@ version is released once.
    | 1 | `vks-terminal-auth:<version>`, checked and built |
    | 2 | The toolbox images `vks-terminal:<minor>-<version>`, each built with that vks-terminal-auth (by digest) and tested |
    | 3 | The add-on, into the catalog, once every image has passed and the plugin has built |
-   | 4 | The GitHub release: the plugin zip, `addonrepository.yaml`, vks-terminal-auth's archive and `SHA256SUMS` |
+   | 4 | The GitHub release: the plugin zip, `install-plugin` and `install-addon` (each set to download that release's files), `supervisor-service.yaml`, `addonrepository.yaml`, vks-terminal-auth's archive and `SHA256SUMS` |
 
    If a run fails for a reason outside the code, such as a registry outage, run it again with
    **Re-run failed jobs**. A fault in the code needs a new version: fix it, and release the next.

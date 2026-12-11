@@ -1,0 +1,46 @@
+#@ load("@ytt:data", "data")
+#@ load("@ytt:yaml", "yaml")
+#@ load("release.star", "ref")
+#! The quickstart's Supervisor Service, as vCenter's Supervisor Services catalog takes it: a
+#! PackageMetadata and a Package. The Package carries its templates (../supervisor-service, which the
+#! Makefile hands over as data) inline, so the Supervisor fetches no image to install it, and one
+#! more file, config/release.yaml, with this release's catalog, package and AddonRelease. install-addon registers
+#! it with vCenter and installs it; it is not signed, so vCenter asks to accept it as unverified.
+#@ files = {"config/" + f.split("/")[-1]: data.read(f) for f in data.list() if f.startswith("supervisor-service/")}
+#@ release = {"catalog": data.values.pull + "/vks-terminal/catalog:stable", "package": ref(),
+#@   "release": ref() + "." + data.values.version}
+#@ files["config/release.yaml"] = "#@data/values\n---\n" + yaml.encode(release)
+---
+apiVersion: data.packaging.carvel.dev/v1alpha1
+kind: PackageMetadata
+metadata:
+  name: #@ ref()
+spec:
+  displayName: VKS Terminal
+  shortDescription: Turns the vks-terminal add-on on for every VKS cluster
+  longDescription: >-
+    Registers the vks-terminal add-on catalog with VKS and turns the add-on, at this service's version,
+    on for every VKS cluster in every vSphere Namespace, except a cluster labelled
+    vks-terminal=disabled. The VKS Terminal portal
+    plugin in VCF Automation then opens a terminal for these clusters. Use this service or the
+    per-vSphere-Namespace install on a Supervisor, never both.
+  providerName: VKS Terminal
+---
+apiVersion: data.packaging.carvel.dev/v1alpha1
+kind: Package
+metadata:
+  name: #@ ref() + "." + data.values.version
+spec:
+  refName: #@ ref()
+  version: #@ data.values.version
+  licenses: [Apache-2.0]
+  template:
+    spec:
+      fetch:
+      - inline:
+          paths: #@ files
+      template:
+      - ytt:
+          paths: [config/]
+      deploy:
+      - kapp: {}

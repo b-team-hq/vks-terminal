@@ -1,0 +1,17 @@
+#@data/values-schema
+---
+#! The Supervisor Service's values. Nothing here is for the administrator to set: the Supervisor fills
+#! in namespace, and the build sets catalog, package and release (config/release.yaml, which
+#! ../build/supervisor-service.yaml writes).
+
+#@schema/desc "The service's own Kubernetes namespace (svc-vks-terminal-…), filled in by the Supervisor"
+namespace: ""
+
+#@schema/desc "The add-on catalog, an imgpkg bundle on a tag that each release moves"
+catalog: ""
+
+#@schema/desc "The Carvel package the catalog serves, vks-terminal.<domain>"
+package: ""
+
+#@schema/desc "The AddonRelease every cluster gets: this release's, <package>.<version>"
+release: ""
