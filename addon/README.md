@@ -25,13 +25,13 @@ way each Supervisor has, and its `--remove` takes off whichever it has. To switc
 one, then install the other. Clusters have no add-on in between.
 
 Installing by hand (`kubectl apply`, or the vSphere Client's Supervisor Services) checks nothing:
-run `install-addon --vcenter vcenter.example.com --status` first.
+run `install-addon --status` first.
 
 `install-addon` needs bash, curl, jq, openssl and unzip, and a vSphere administrator (such as
-administrator@vsphere.local) for either way. It asks for the user and password, or reads them from
-`VSPHERE_USER` and `VSPHERE_PASSWORD`. The copy in a GitHub release downloads that release's files
-and checks them against its `SHA256SUMS`; the copy here takes them from `--files dist` after
-`make supervisor`. `bash install-addon --help` lists every option.
+administrator@vsphere.local) for either way. It asks for vCenter's address (or `--vcenter`), the
+user and the password (or `VSPHERE_USER` and `VSPHERE_PASSWORD`). The copy in a GitHub release
+downloads that release's files and checks them against its `SHA256SUMS`; the copy here takes them
+from `--files dist` after `make supervisor`. `bash install-addon --help` lists every option.
 
 ## Turn it on for every cluster
 
@@ -41,11 +41,11 @@ vSphere Namespace, now and later, except a cluster labelled `vks-terminal=disabl
 own add-ons on the same way.
 
 ```bash
-bash install-addon --vcenter vcenter.example.com --every-cluster
+bash install-addon            # the same as: bash install-addon --every-cluster
 ```
 
-This adds the service to vCenter's Supervisor Services and installs it on the Supervisor
-(`--supervisor NAME` picks one when vCenter has more). The service is not signed, so vCenter
+This adds the service to vCenter's Supervisor Services and installs it on the Supervisor (with
+more than one, it asks which, or takes `--supervisor NAME`). The service is not signed, so vCenter
 installs it only once it is accepted as unverified, which the script asks before it changes
 anything. It holds no container images.
 
@@ -60,7 +60,7 @@ vSphere Namespace editor cannot do this: VKS allows an AddonRepository only in
 `vmware-system-vks-public` or a Supervisor Service's Kubernetes namespace.
 
 ```bash
-bash install-addon --vcenter vcenter.example.com --per-namespace [--enable my-namespace]...
+bash install-addon --per-namespace [--enable my-namespace]...
 ```
 
 This creates the release's `addonrepository.yaml` in `vmware-system-vks-public`. Each `--enable`

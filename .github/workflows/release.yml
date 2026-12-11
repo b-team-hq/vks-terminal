@@ -204,7 +204,7 @@ jobs:
           {
             echo "VKS Terminal $VERSION. Install the parts of one version together."
             echo
-            echo "- **Quickstart:** a vSphere administrator runs \`install-addon --every-cluster\`, and a provider administrator runs \`install-plugin\` (see the README). Use one way per Supervisor: \`install-addon\` refuses a second."
+            echo "- **Quickstart:** a vSphere administrator runs \`install-addon\`, and a provider administrator runs \`install-plugin\`; each asks for what it needs (see the README). Use one way per Supervisor: \`install-addon\` refuses a second."
             echo "- **Portal plugin:** \`vks-terminal-$VERSION.zip\`, which \`install-plugin\` downloads and installs."
             echo "- **Add-on:** package \`vks-terminal.$DOMAIN\` $VERSION in \`$catalog\` ($(imgpkg tag resolve -i "$catalog:$VERSION" | grep -o 'sha256:[0-9a-f]*' | head -n 1)). \`supervisor-service.yaml\` is the Supervisor Service that turns it on for every cluster; \`addonrepository.yaml\` registers the catalog for the per-vSphere-Namespace way. \`install-addon\` installs either."
             echo "- **Toolbox images:**"

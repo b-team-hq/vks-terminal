@@ -33,13 +33,13 @@ Otherwise, see [Other ways to set it up](#other-ways-to-set-it-up).
 1. A vSphere administrator, such as administrator@vsphere.local:
 
    ```bash
-   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash -s -- --vcenter vcenter.example.com --every-cluster
+   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash
    ```
 
-   It asks for the user and password, downloads the release's Supervisor Service, adds it to
-   vCenter's Supervisor Services and installs it on the Supervisor. The service registers the
-   add-on's catalog and turns the add-on on for every VKS cluster, in every vSphere Namespace, now
-   and later. A cluster labelled `vks-terminal=disabled` is left out:
+   It asks for vCenter's address, the user and the password, downloads the release's Supervisor
+   Service, adds it to vCenter's Supervisor Services and installs it on the Supervisor. The service
+   registers the add-on's catalog and turns the add-on on for every VKS cluster, in every vSphere
+   Namespace, now and later. A cluster labelled `vks-terminal=disabled` is left out:
 
    ```bash
    kubectl label cluster my-cluster -n my-namespace vks-terminal=disabled
@@ -50,7 +50,7 @@ Otherwise, see [Other ways to set it up](#other-ways-to-set-it-up).
    container images: only the registration and one AddonInstall. If this machine does not trust
    vCenter's certificate, the script shows the root CA from vCenter's own CA list (vCenter's VMCA,
    unless it was replaced), with its fingerprint, and asks whether to trust it. With more than one
-   Supervisor, add `--supervisor NAME` and run it once for each.
+   Supervisor, it asks which; run it once for each.
 
    Every cluster runs the service's version. Running the command again after a later release
    upgrades the service, and every cluster moves to that version.
@@ -59,18 +59,20 @@ Otherwise, see [Other ways to set it up](#other-ways-to-set-it-up).
    [provider API token](portal/README.md#before-you-start):
 
    ```bash
-   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash -s -- --vcfa https://vcfa.example.com --all-orgs
+   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash
    ```
 
-   It asks for the token, downloads the release's plugin, installs it and publishes it to every
-   organization. If this machine does not trust VCF Automation's certificate (VCF signs it with
-   vCenter's VMCA unless it was replaced), the script shows the root CA that VCF Automation sends,
-   with its fingerprint, and asks whether to trust it. Toolbox pods then trust it too.
+   It asks for VCF Automation's address, the token, and which organizations to publish to: press
+   Enter for every one. It downloads the release's plugin, installs it and publishes it. If this
+   machine does not trust VCF Automation's certificate (VCF signs it with vCenter's VMCA unless it
+   was replaced), the script shows the root CA that VCF Automation sends, with its fingerprint, and
+   asks whether to trust it. Toolbox pods then trust it too.
 
 3. Users reload the tenant portal and [open a terminal](#open-a-terminal).
 
 To read a script before it runs, download it and run it with `bash install-addon` or
-`bash install-plugin` and the same options. `--help` lists the rest.
+`bash install-plugin`. Options answer the questions in advance, for scripts: such as
+`bash -s -- --vcenter vcenter.example.com --every-cluster` after the pipe. `--help` lists them.
 
 ## Other ways to set it up
 
@@ -85,13 +87,13 @@ together.
 
 | Step | Who | What | How |
 | --- | --- | --- | --- |
-| 1 | A vSphere administrator, once per Supervisor | Offer the add-on to every vSphere Namespace | `install-addon --vcenter vcenter.example.com --per-namespace`, or [by hand](addon/README.md#offer-the-add-on-to-every-vsphere-namespace) |
+| 1 | A vSphere administrator, once per Supervisor | Offer the add-on to every vSphere Namespace | `install-addon --per-namespace`, or [by hand](addon/README.md#offer-the-add-on-to-every-vsphere-namespace) |
 | 2 | A provider administrator | Install the portal plugin | [Install the plugin](portal/README.md#install-the-plugin) |
 | 3 | Whoever manages a cluster, once per cluster | Turn the add-on on for the cluster | [Turn it on for a cluster](addon/README.md#turn-it-on-for-a-cluster) |
 
 The same one-way rule holds: `install-addon --per-namespace` stops, changing nothing, on a
 Supervisor that has the quickstart's Supervisor Service. Applying the files by hand checks nothing,
-so run `install-addon --vcenter vcenter.example.com --status` first.
+so run `install-addon --status` first.
 
 The toolbox images are published with each release, so nobody builds them to set up. The
 Supervisor and the clusters need to reach the registry they are in.
@@ -101,7 +103,7 @@ Supervisor and the clusters need to reach the registry they are in.
 To move a Supervisor from one way to the other, take the one it has off first:
 
 ```bash
-curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash -s -- --vcenter vcenter.example.com --remove
+curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-addon | bash -s -- --remove
 ```
 
 It lists what it will delete and asks. Taking the Supervisor Service off takes the add-on off every

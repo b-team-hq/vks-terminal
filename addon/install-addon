@@ -17,8 +17,9 @@
 # to the Supervisor's Kubernetes API with one vSphere login (the password is asked for without echo
 # and kept in memory only), and to GitHub only to download a release's files.
 #
-# A release's copy also runs piped from curl, as the quickstart shows:
-#   curl -fsSL .../releases/latest/download/install-addon | bash -s -- --vcenter HOST --every-cluster
+# A release's copy also runs piped from curl, as the quickstart shows, with no options: it asks for
+# vCenter's address and installs the add-on for every cluster, asking before it changes anything.
+#   curl -fsSL .../releases/latest/download/install-addon | bash
 # Its questions therefore read the terminal (/dev/tty), not stdin, and everything is in main, run
 # on the last line, so that a download cut short runs nothing.
 main() {
@@ -31,21 +32,24 @@ releases=https://github.com/b-team-hq/vks-terminal/releases/download
 
 usage() {
   cat <<'EOF'
-usage: install-addon --vcenter HOST [options] --every-cluster
-       install-addon --vcenter HOST [options] --per-namespace [--enable NAMESPACE]...
-       install-addon --vcenter HOST [options] --status
-       install-addon --vcenter HOST [options] --remove
+usage: install-addon [options] [--every-cluster]
+       install-addon [options] --per-namespace [--enable NAMESPACE]...
+       install-addon [options] --status
+       install-addon [options] --remove
+
+With no options, it asks for vCenter's address, user and password, and installs the add-on for every
+cluster (--every-cluster), asking before it changes anything.
 
   --every-cluster       install or upgrade the VKS Terminal Supervisor Service: the add-on on every
-                        VKS cluster, except a cluster labelled vks-terminal=disabled
+                        VKS cluster, except a cluster labelled vks-terminal=disabled (the default)
   --per-namespace       register the add-on only; vSphere Namespaces turn it on themselves
   --enable NAMESPACE    with --per-namespace, also turn it on in this vSphere Namespace (repeatable),
                         for its clusters labelled vks-terminal=enabled
   --status              show which way the Supervisor has; change nothing
   --remove              take whichever way the Supervisor has off it (asks first)
 
-  --vcenter HOST        vCenter, e.g. vcenter.example.com
-  --supervisor NAME     the Supervisor, if vCenter has more than one
+  --vcenter HOST        vCenter, e.g. vcenter.example.com (default: asked)
+  --supervisor NAME     the Supervisor, if vCenter has more than one (default: asked)
   --user USER           vSphere user, e.g. administrator@vsphere.local (default: asked)
   --ca FILE             PEM CA certificate(s) that sign vCenter's and the Supervisor's certificates.
                         Without it, the script takes vCenter's root CA from vCenter's own CA list: at
@@ -97,8 +101,19 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-if [ -z "$vc" ] || [ -z "$mode" ]; then usage >&2; exit 2; fi
-[[ $vc =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "--vcenter must be a host name, e.g. vcenter.example.com"
+for c in curl jq openssl unzip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
+# What is not given is asked, so that the quickstart's command has nothing to fill in.
+if [ -z "$vc" ]; then
+  terminal || die "pass --vcenter HOST, or run this in a terminal"
+  printf "vCenter's address (e.g. vcenter.example.com): " >&2
+  IFS= read -r vc </dev/tty
+  vc=$(printf '%s' "$vc" | tr -d '[:space:]'); vc=${vc#https://}; vc=${vc%/}
+fi
+[[ $vc =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "vCenter's address must be a host name, e.g. vcenter.example.com"
+if [ -z "$mode" ]; then
+  mode=every-cluster
+  [ ${#enables[@]} -gt 0 ] || info "Installing the add-on for every cluster, the quickstart's way (--per-namespace is the other way; --help lists every option)"
+fi
 [ ${#enables[@]} -eq 0 ] || [ "$mode" = per-namespace ] || die "--enable goes with --per-namespace"
 for n in "${enables[@]+"${enables[@]}"}"; do
   [[ $n =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "not a vSphere Namespace name: $n"
@@ -107,7 +122,6 @@ if [ -n "$user" ] && ! [[ $user =~ ^[^\"\\:[:space:]]+$ ]]; then die "unexpected
 if [ -n "$ca" ]; then
   if ! [ -r "$ca" ] || ! grep -q 'BEGIN CERTIFICATE' "$ca"; then die "--ca $ca is not a PEM certificate file"; fi
 fi
-for c in curl jq openssl unzip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
 work=$(mktemp -d)
 vc_session=
 cleanup() {
@@ -285,7 +299,14 @@ fi
 case $(jq length <<<"$sups") in
   0) die "vCenter has no Supervisor" ;;
   1) ;;
-  *) [ "$mode" = status ] || die "vCenter has more than one Supervisor ($names): pass --supervisor NAME" ;;
+  *)
+    if [ "$mode" != status ]; then
+      terminal || die "vCenter has more than one Supervisor ($names): pass --supervisor NAME"
+      printf 'vCenter has more than one Supervisor (%s). Which one? ' "$names" >&2
+      IFS= read -r supervisor </dev/tty
+      sups=$(jq -c --arg n "$supervisor" 'map(select(.name == $n))' <<<"$sups")
+      [ "$(jq length <<<"$sups")" = 1 ] || die "vCenter has no Supervisor '$supervisor' (it has: $names)"
+    fi ;;
 esac
 
 # connect ID NAME: the Supervisor's address, certificate and login (sets sv, sv_ca, sv_token)

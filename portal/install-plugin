@@ -9,8 +9,9 @@
 # Automation's provider API (/cloudapi/extensions/ui), and to GitHub only to download a release's
 # plugin: the provider API token is exchanged for a short-lived access token, kept in memory only.
 #
-# A release's copy also runs piped from curl, as the quickstart shows:
-#   curl -fsSL .../releases/latest/download/install-plugin | bash -s -- --vcfa URL --all-orgs
+# A release's copy also runs piped from curl, as the quickstart shows, with no options: it asks for
+# VCF Automation's address and which organizations to publish to (every one, by default).
+#   curl -fsSL .../releases/latest/download/install-plugin | bash
 # Its questions therefore read the terminal (/dev/tty), not stdin, and everything is in main, run
 # on the last line, so that a download cut short runs nothing.
 main() {
@@ -23,11 +24,14 @@ releases=https://github.com/b-team-hq/vks-terminal/releases/download
 
 usage() {
   cat <<'EOF'
-usage: install-plugin --vcfa URL (--org ORG ... | --all-orgs) [options] [PLUGIN_ZIP]
-       install-plugin --vcfa URL --remove [PLUGIN_ZIP]
+usage: install-plugin [options] [--org ORG ... | --all-orgs] [PLUGIN_ZIP]
+       install-plugin [options] --remove [PLUGIN_ZIP]
 
-  --vcfa URL            VCF Automation address, e.g. https://vcfa.example.com
-  --org ORG             publish the plugin to this organization (repeatable)
+With no options, it asks for VCF Automation's address, the provider API token, and which
+organizations to publish the plugin to (every one, by default).
+
+  --vcfa URL            VCF Automation address, e.g. https://vcfa.example.com (default: asked)
+  --org ORG             publish the plugin to this organization (repeatable; default: asked)
   --all-orgs            publish it to every organization
   --ca FILE             PEM CA certificate(s) VCF Automation's certificate is signed by. Without it,
                         the script takes the root CA that VCF Automation sends: at once if this
@@ -47,14 +51,13 @@ EOF
 }
 die() { echo "install-plugin: $*" >&2; exit 1; }
 info() { echo "==> $*" >&2; }
-for c in curl jq openssl unzip zip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 # Whether there is a terminal to ask: stdin is the script itself when it is piped from curl.
 terminal() { { : </dev/tty; } 2>/dev/null; }
 
 vcfa=; ca=; pod_vcfa=; zipfile=; mode=install; all_orgs=
 orgs=(); resolves=(); curlopts=(--proto '=https')
-val() { [ "$2" != - ] && [ -n "$2" ] || die "$1 needs a value"; }
+val() { if [ "$2" = - ] || [ -z "$2" ]; then die "$1 needs a value"; fi; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --vcfa) val "$1" "${2:-}"; vcfa=${2%/}; shift ;;
@@ -70,21 +73,32 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -n "$vcfa" ] || { usage >&2; exit 2; }
-[[ $vcfa =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "--vcfa must look like https://host[:port]"
+for c in curl jq openssl unzip zip; do command -v "$c" >/dev/null 2>&1 || die "needs $c"; done
+# What is not given is asked, so that the quickstart's command has nothing to fill in.
+if [ -z "$vcfa" ]; then
+  terminal || die "pass --vcfa URL, or run this in a terminal"
+  printf "VCF Automation's address (e.g. https://vcfa.example.com): " >&2
+  IFS= read -r vcfa </dev/tty
+  vcfa=$(printf '%s' "$vcfa" | tr -d '[:space:]'); vcfa=${vcfa%/}
+fi
+case $vcfa in *://*) ;; ?*) vcfa=https://$vcfa ;; esac   # a bare host name means https
+[[ $vcfa =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "VCF Automation's address must look like https://host[:port]"
+if [ "$mode" = install ] && [ ${#orgs[@]} -eq 0 ] && [ -z "$all_orgs" ]; then
+  terminal || die "publish to which organizations? (--org ORG or --all-orgs)"
+  printf 'Publish VKS Terminal to which organizations? Names separated by spaces or commas, or Enter for every one: ' >&2
+  IFS=', ' read -r -a orgs </dev/tty || true
+  [ ${#orgs[@]} -gt 0 ] || all_orgs=1
+fi
 [ -z "$pod_vcfa" ] || [[ $pod_vcfa =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "--pod-vcfa must look like https://host[:port]"
 for v in "${orgs[@]+"${orgs[@]}"}"; do
   [[ $v =~ ^[A-Za-z0-9._:/@+-]*$ ]] || die "unexpected characters in '$v'"
 done
-if [ "$mode" = install ]; then
-  [ ${#orgs[@]} -gt 0 ] || [ -n "$all_orgs" ] || die "publish to which organizations? (--org ORG or --all-orgs)"
-fi
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
 # --- The plugin: PLUGIN_ZIP, or this version's from its GitHub release -----------------------------
 if [ "$mode" = install ] && [ -z "$zipfile" ]; then
   v=$release_version
-  [ -n "$v" ] || v=$(cat "$(dirname "$0")/../VERSION" 2>/dev/null) || true
+  if [ -z "$v" ] && [ -f "$0" ]; then v=$(cat "$(dirname "$0")/../VERSION" 2>/dev/null) || true; fi
   [ -n "$v" ] || die "which plugin? (give its zip, or use the install-plugin of a GitHub release)"
   info "Downloading VKS Terminal $v from its GitHub release"
   for f in "vks-terminal-$v.zip" SHA256SUMS; do
@@ -92,8 +106,9 @@ if [ "$mode" = install ] && [ -z "$zipfile" ]; then
       die "could not download $f from $releases/v$v"
   done
   want=$(awk -v f="vks-terminal-$v.zip" '$2 == f || $2 == "*" f {print $1}' "$work/SHA256SUMS")
-  [ -n "$want" ] && [ "$want" = "$(sha256 "$work/vks-terminal-$v.zip")" ] ||
+  if [ -z "$want" ] || [ "$want" != "$(sha256 "$work/vks-terminal-$v.zip")" ]; then
     die "vks-terminal-$v.zip does not match the release's SHA256SUMS"
+  fi
   zipfile=$work/vks-terminal-$v.zip
 fi
 
@@ -105,9 +120,10 @@ if [ -z "$ca" ]; then
   for r in "${resolves[@]+"${resolves[@]}"}"; do
     case $r in "$host:$port:"*) connect=${r#"$host:$port:"}:$port ;; esac
   done
-  openssl s_client -connect "$connect" -servername "$host" -showcerts </dev/null 2>/dev/null |
+  # s_client fails when it cannot connect: the check below says so, rather than set -e silently.
+  { openssl s_client -connect "$connect" -servername "$host" -showcerts </dev/null 2>/dev/null || true; } |
     awk -v d="$work" '/-----BEGIN CERTIFICATE-----/ {n++; f = d "/sent." n ".pem"} f {print > f} /-----END CERTIFICATE-----/ {f = ""}'
-  [ -f "$work/sent.1.pem" ] || die "could not read VCF Automation's certificate from $connect"
+  [ -f "$work/sent.1.pem" ] || die "could not connect to VCF Automation at $connect, or read its certificate"
   root=
   for f in "$work"/sent.*.pem; do
     if openssl verify -CAfile "$f" "$f" >/dev/null 2>&1; then root=$f; fi   # self-signed: the root

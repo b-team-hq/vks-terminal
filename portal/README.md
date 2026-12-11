@@ -24,12 +24,14 @@ zip, such as [one you built](#build-the-plugin).
 1. As a provider administrator:
 
    ```bash
-   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash -s -- --vcfa https://vcfa.example.com --org my-org
+   curl -fsSL https://github.com/b-team-hq/vks-terminal/releases/latest/download/install-plugin | bash
    ```
 
-   Or download `install-plugin` first, read it, and run `bash install-plugin` with the same
-   options. It asks for your provider API token (or reads `VCFA_PROVIDER_TOKEN`). Add:
-   - `--all-orgs` instead of `--org` to publish to every organization.
+   Or download `install-plugin` first, read it, and run `bash install-plugin`. It asks for VCF
+   Automation's address, your provider API token, and the organizations to publish to (Enter for
+   every one). Options answer in advance, after `bash -s --` when piped:
+   - `--vcfa https://vcfa.example.com` for the address, and `VCFA_PROVIDER_TOKEN` for the token.
+   - `--org my-org` (repeatable) or `--all-orgs` for the organizations.
    - `--ca my-ca.pem` to give the CA that VCF Automation's certificate is signed by. Without it,
      the script takes the root CA that VCF Automation sends: at once if this machine trusts VCF
      Automation, otherwise after showing the CA's name and SHA-256 fingerprint and asking. Check
@@ -54,7 +56,7 @@ The toolbox image is not a plugin setting: it comes from each cluster's add-on.
 ## Remove the plugin
 
 ```bash
-bash install-plugin --vcfa https://vcfa.example.com --remove
+bash install-plugin --remove
 ```
 
 ## Build the plugin
